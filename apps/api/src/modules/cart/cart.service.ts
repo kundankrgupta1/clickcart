@@ -1,0 +1,78 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Cart, CartItem, ProductVariant } from '../../database/entities';
+import { UpsertCartItemDto } from './dto/cart.dto';
+
+@Injectable()
+export class CartService {
+  constructor(
+    @InjectRepository(Cart)
+    private readonly cartsRepo: Repository<Cart>,
+    @InjectRepository(CartItem)
+    private readonly cartItemsRepo: Repository<CartItem>,
+    @InjectRepository(ProductVariant)
+    private readonly variantsRepo: Repository<ProductVariant>,
+  ) {}
+
+  async getOrCreateCart(userId?: string, guestToken?: string): Promise<Cart> {
+    if (!userId && !guestToken) {
+      throw new BadRequestException('Either authenticated user or guestToken is required');
+    }
+
+    let cart = await this.cartsRepo.findOne({
+      where: userId ? { userId } : { guestToken },
+      relations: ['items', 'items.variant', 'items.variant.product', 'items.variant.product.images'],
+    });
+
+    if (!cart) {
+      cart = await this.cartsRepo.save(
+        this.cartsRepo.create({
+          userId: userId ?? null,
+          guestToken: userId ? null : guestToken ?? null,
+          currency: 'INR',
+        }),
+      );
+      cart.items = [];
+    }
+
+    return cart;
+  }
+
+  async addOrUpdateItem(dto: UpsertCartItemDto, userId?: string) {
+    const variant = await this.variantsRepo.findOne({ where: { id: dto.variantId } });
+    if (!variant || !variant.isActive) {
+      throw new NotFoundException('Product variant not found');
+    }
+    const available = variant.stockQuantity - variant.reservedQuantity;
+    if (dto.quantity > available) {
+      throw new BadRequestException(`Only ${available} unit(s) available in stock`);
+    }
+
+    const cart = await this.getOrCreateCart(userId, dto.guestToken);
+    const existing = await this.cartItemsRepo.findOne({
+      where: { cartId: cart.id, variantId: dto.variantId },
+    });
+
+    if (existing) {
+      existing.quantity = dto.quantity;
+      await this.cartItemsRepo.save(existing);
+    } else {
+      await this.cartItemsRepo.save(
+        this.cartItemsRepo.create({
+          cartId: cart.id,
+          variantId: dto.variantId,
+          quantity: dto.quantity,
+        }),
+      );
+    }
+
+    return this.getOrCreateCart(userId, dto.guestToken);
+  }
+
+  async removeItem(variantId: string, userId?: string, guestToken?: string) {
+    const cart = await this.getOrCreateCart(userId, guestToken);
+    await this.cartItemsRepo.delete({ cartId: cart.id, variantId });
+    return this.getOrCreateCart(userId, guestToken);
+  }
+}

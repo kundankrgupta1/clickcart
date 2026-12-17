@@ -1,0 +1,22 @@
+{
+  "name": "global-ecom-platform",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run start:dev --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "dev:admin": "npm run dev --workspace=apps/admin",
+    "build:api": "npm run build --workspace=apps/api",
+    "build:web": "npm run build --workspace=apps/web",
+    "build:admin": "npm run build --workspace=apps/admin",
+    "build": "npm run build:api && npm run build:web && npm run build:admin",
+    "test:api": "npm run test --workspace=apps/api",
+    "lint:web": "npm run lint --workspace=apps/web",
+    "lint:admin": "npm run lint --workspace=apps/admin",
+    "seed": "npm run seed --workspace=apps/api"
+  }
+}
