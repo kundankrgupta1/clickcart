@@ -1,4 +1,4 @@
-# Atelier Commerce — Global Multi-Category E-Commerce Platform
+# Clickcart Commerce — Global Multi-Category E-Commerce Platform
 
 Production-ready monorepo with **three strictly separated applications**:
 1. **`apps/web` (`http://localhost:3000`)** — Standalone Customer Storefront (Next.js App Router, TypeScript, Tailwind CSS). Zero admin UI or seller routes exposed to shoppers.
@@ -29,6 +29,6 @@ npm run dev:admin
 ```
 
 ### Seeded Accounts
-- **Admin Console (`http://localhost:3001`):** `admin@ateliercommerce.com` / `Admin@12345`
+- **Admin Console (`http://localhost:3001`):** `admin@Clickcartcommerce.com` / `Admin@12345`
 - **Customer Storefront (`http://localhost:3000`):** `alex@example.com` / `Customer@12345`
 - **Sample Live Order Tracker:** `http://localhost:3000/orders/ORD-20261210-DEMO1`
