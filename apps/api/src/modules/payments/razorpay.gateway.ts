@@ -5,6 +5,7 @@ import Razorpay from 'razorpay';
 import { PaymentProvider } from '../../database/entities/enums';
 import {
   CreatePaymentIntentInput,
+  GatewayPayment,
   PaymentGateway,
   PaymentGatewayMode,
   PaymentIntentResult,
@@ -82,6 +83,32 @@ export class RazorpayGateway implements PaymentGateway {
         currency: rzpOrder.currency,
       },
     };
+  }
+
+  intentFor(reference: string, amountCents: number, currency: string): PaymentIntentResult {
+    const sandbox = reference.startsWith(SANDBOX_PREFIX);
+    return {
+      provider: PaymentProvider.RAZORPAY,
+      referenceId: reference,
+      mode: sandbox ? 'sandbox' : 'live',
+      clientPayload: sandbox
+        ? { razorpayOrderId: reference, amount: amountCents, currency: currency.toUpperCase() }
+        : { razorpayOrderId: reference, keyId: this.keyId, amount: amountCents, currency: currency.toUpperCase() },
+    };
+  }
+
+  /** Razorpay GET /v1/orders/:id/payments (SDK orders.fetchPayments). Live keys only. */
+  async fetchOrderPayments(reference: string): Promise<GatewayPayment[]> {
+    if (this.mode !== 'live' || !this.client) throw new ServiceUnavailableException('Razorpay live keys are not configured');
+    if (reference.startsWith(SANDBOX_PREFIX)) return [];
+    const res = await this.client.orders.fetchPayments(reference);
+    return (res.items ?? []).map((p) => ({
+      id: String(p.id),
+      status: String(p.status),
+      amountCents: Number(p.amount),
+      amountRefundedCents: Number(p.amount_refunded ?? 0),
+      currency: String(p.currency),
+    }));
   }
 
   /**

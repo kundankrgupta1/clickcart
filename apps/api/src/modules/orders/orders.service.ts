@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomInt } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -13,6 +14,7 @@ import {
   Cart,
   CartItem,
   Category,
+  CheckoutRequest,
   Order,
   OrderItem,
   OrderShipment,
@@ -28,6 +30,9 @@ import {
   ShipmentStatus,
 } from '../../database/entities';
 import { PaymentGatewayRegistry } from '../payments/payment-gateway.registry';
+import { PaymentGateway, PaymentIntentResult } from '../payments/payment-gateway.interface';
+import { canonicalJson, sha256Hex } from '../payments/razorpay-webhook';
+import { PaymentConfirmationService } from './payment-confirmation.service';
 import { ShipmentPlannerService } from '../fulfillment/shipment-planner.service';
 import { WarehouseStockService } from '../fulfillment/warehouse-stock.service';
 import {
@@ -71,6 +76,7 @@ export class OrdersService {
     private readonly shipmentLifecycle: ShipmentLifecycleService,
     private readonly business: BusinessSettingsService,
     private readonly pricing: PricingService,
+    private readonly payments: PaymentConfirmationService,
   ) {}
 
   /**
@@ -162,7 +168,7 @@ export class OrdersService {
    *   3. reserve stock (guarded reserved_qty increment) and write order, shipments and lines.
    * Any failure rolls everything back, so stock can neither oversell nor leak reservations.
    */
-  async createOrder(dto: CreateOrderDto, userId?: string) {
+  async createOrder(dto: CreateOrderDto, userId?: string, idempotencyKey?: string) {
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Checkout items cannot be empty');
     }
@@ -176,9 +182,26 @@ export class OrdersService {
       throw new ServiceUnavailableException('Online payment is not configured, so orders cannot be placed right now.');
     }
 
+    // FR-ORD-004: with an Idempotency-Key, a retried or doubled checkout returns the first order.
+    const idem = idempotencyKey !== undefined ? this.checkoutKey(idempotencyKey, userId, dto) : null;
     const orderNumber = this.generateOrderNumber();
 
     const createdOrder = await this.dataSource.transaction(async (manager) => {
+      if (idem) {
+        // First statement of the transaction: a concurrent request with the same key waits here
+        // until this one commits (then replays it) or rolls back (then runs as new).
+        const claimed = await manager
+          .createQueryBuilder()
+          .insert()
+          .into(CheckoutRequest)
+          .values({ scope: idem.scope, idempotencyKey: idem.key, requestSha256: idem.hash })
+          .orIgnore()
+          .returning(['id'])
+          .execute();
+        const rows = claimed.raw as Array<{ id: string }>;
+        if (!rows.length) return null;
+        idem.rowId = rows[0].id;
+      }
       const plan = await this.planner.plan(
         deliveryPincode,
         dto.items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
@@ -265,7 +288,7 @@ export class OrdersService {
           shippingDiscountCents: quote.totals.shippingDiscountCents,
           promotionSnapshot: quote.applied,
           totalCents,
-          status: OrderStatus.ORDER_PLACED,
+          status: OrderStatus.PAYMENT_PENDING,
           paymentProvider: dto.paymentProvider ?? PaymentProvider.RAZORPAY,
           paymentStatus: PaymentStatus.PENDING,
           estimatedDeliveryAt: plan.estimate ? new Date(`${plan.estimate.latestDate}T12:00:00Z`) : null,
@@ -361,13 +384,13 @@ export class OrdersService {
         OrderStatusHistory,
         manager.create(OrderStatusHistory, {
           orderId: savedOrder.id,
-          status: OrderStatus.ORDER_PLACED,
+          status: OrderStatus.PAYMENT_PENDING,
           note:
             plan.shipments.length > 1
-              ? `Order received. Ships in ${plan.shipments.length} packages for ${productIds.length} product(s).`
-              : 'Order received and inventory reserved.',
+              ? `Order received, waiting for payment. Stock reserved; ships in ${plan.shipments.length} packages for ${productIds.length} product(s).`
+              : 'Order received, waiting for payment. Stock reserved.',
           location: `Fulfilment: ${cities.join(', ')}`.slice(0, 160),
-          notifiedEmail: true,
+          notifiedEmail: false,
         }),
       );
 
@@ -391,8 +414,11 @@ export class OrdersService {
         }
       }
 
+      if (idem?.rowId) await manager.update(CheckoutRequest, { id: idem.rowId }, { orderId: savedOrder.id });
       return savedOrder;
     });
+
+    if (!createdOrder) return this.replayCheckout(idem!, userId!, gateway);
 
     const paymentIntent = await gateway.createPaymentIntent({
       orderNumber: createdOrder.orderNumber,
@@ -405,13 +431,54 @@ export class OrdersService {
       paymentReference: paymentIntent.referenceId,
     });
 
+    // The confirmation email goes out when the payment is confirmed, not before.
     const fullOrder = await this.findOrderForCustomer(createdOrder.orderNumber, userId);
-    await this.notifier.sendStatusEmail(fullOrder, OrderStatus.ORDER_PLACED);
-
     return {
       order: fullOrder,
-      paymentIntent,
+      paymentIntent: paymentIntent as PaymentIntentResult | null,
+      replayed: false,
     };
+  }
+
+  private checkoutKey(key: string, userId: string | undefined, dto: CreateOrderDto) {
+    if (!/^[A-Za-z0-9_\-:.]{8,100}$/.test(key)) {
+      throw new BadRequestException('Idempotency-Key must be 8 to 100 letters, digits or - _ : .');
+    }
+    if (!userId) throw new BadRequestException('Idempotency-Key needs a signed-in customer');
+    return { scope: `user:${userId}`, key, hash: sha256Hex(canonicalJson(dto)), rowId: null as string | null };
+  }
+
+  /** The same Idempotency-Key again: the first request's order (and its payment, if still unpaid). */
+  private async replayCheckout(idem: { scope: string; key: string; hash: string }, userId: string, gateway: PaymentGateway) {
+    const row = await this.dataSource.getRepository(CheckoutRequest).findOne({ where: { scope: idem.scope, idempotencyKey: idem.key } });
+    if (row && row.requestSha256 !== idem.hash) {
+      throw new UnprocessableEntityException('This Idempotency-Key was already used for a different checkout. Start a new checkout.');
+    }
+    const order = row?.orderId ? await this.ordersRepo.findOne({ where: { id: row.orderId } }) : null;
+    if (!order) throw new ConflictException('This checkout is still being processed. Try again in a moment.');
+
+    let paymentIntent: PaymentIntentResult | null = null;
+    if (order.status === OrderStatus.PAYMENT_PENDING && order.paymentStatus !== PaymentStatus.PAID) {
+      if (!order.paymentReference) {
+        // The first attempt saved the order but could not reach the gateway: try again now.
+        const fresh = await gateway.createPaymentIntent({
+          orderNumber: order.orderNumber,
+          amountCents: order.totalCents,
+          currency: order.currency,
+          customerEmail: order.customerEmail,
+        });
+        await this.ordersRepo
+          .createQueryBuilder()
+          .update(Order)
+          .set({ paymentReference: fresh.referenceId })
+          .where('id = :id AND payment_reference IS NULL', { id: order.id })
+          .execute();
+        const stored = await this.ordersRepo.findOne({ where: { id: order.id } });
+        order.paymentReference = stored?.paymentReference ?? fresh.referenceId;
+      }
+      paymentIntent = gateway.intentFor(order.paymentReference!, order.totalCents, order.currency);
+    }
+    return { order: await this.findOrderForCustomer(order.orderNumber, userId), paymentIntent, replayed: true };
   }
 
   /**
@@ -428,7 +495,8 @@ export class OrdersService {
       if (!order || !order.userId || order.userId !== userId) {
         throw new NotFoundException('Order not found');
       }
-      if (order.paymentStatus === PaymentStatus.PAID) return { order, newlyPaid: false };
+      // Already confirmed (for example by the Razorpay webhook, which may arrive first).
+      if (order.paymentStatus === PaymentStatus.PAID) return { order, confirmed: false, late: false };
       if (order.paymentStatus === PaymentStatus.REFUNDED) {
         throw new ConflictException('This order has been refunded');
       }
@@ -439,27 +507,24 @@ export class OrdersService {
         throw new BadRequestException('Payment could not be verified. If money was deducted, it will be confirmed or refunded automatically.');
       }
 
-      order.paymentStatus = PaymentStatus.PAID;
-      await manager.save(Order, order);
-      if (order.status === OrderStatus.CANCELLED) {
-        // Paid after the payment window closed and the reservation was released: money is
-        // captured but the order stays cancelled. Flag it for a refund instead of reviving it.
-        await manager.save(
-          OrderStatusHistory,
-          manager.create(OrderStatusHistory, {
-            orderId: order.id,
-            status: OrderStatus.CANCELLED,
-            note: 'Payment received after the order was cancelled. A refund is required.',
-            notifiedEmail: false,
-          }),
-        );
-      }
-      return { order, newlyPaid: true };
+      const rawId = dto.payload?.razorpayPaymentId;
+      const paymentId = typeof rawId === 'string' && /^[A-Za-z0-9_]{1,80}$/.test(rawId) ? rawId : null;
+      const eventId = await this.payments.recordEvent(manager, {
+        source: 'CLIENT_CALLBACK',
+        gatewayEventId: `callback:${paymentId ?? order.paymentReference}`,
+        eventType: 'checkout.callback',
+        ev: { gatewayOrderId: order.paymentReference, gatewayPaymentId: paymentId, amountCents: order.totalCents, currency: order.currency },
+      });
+      const paid = await this.payments.applyPaid(manager, order, { gatewayPaymentId: paymentId, via: 'CLIENT_CALLBACK' });
+      if (eventId) await this.payments.finishEvent(manager, eventId, paid.outcome, order.id, paid.message);
+      return { order, confirmed: paid.confirmed, late: paid.outcome === 'LATE_PAYMENT' };
     });
 
-    if (result.order.status === OrderStatus.CANCELLED && result.newlyPaid) {
-      this.logger.warn(`Order ${orderNumber} was paid after cancellation: refund required (ref ${result.order.paymentReference})`);
+    if (result.late) {
       throw new ConflictException('Your payment arrived after this order expired. The amount will be refunded to you.');
+    }
+    if (result.confirmed) {
+      await this.notifier.sendStatusEmail(result.order, OrderStatus.ORDER_PLACED, 'Payment received. Thank you for your order.').catch(() => false);
     }
     return this.findOrderForCustomer(orderNumber, userId);
   }

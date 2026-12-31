@@ -249,20 +249,25 @@ export async function createCheckoutOrder(
     expectedTotalCents?: number;
   },
   token?: string | null,
+  /** FR-ORD-004: the same key on a retry returns the first order instead of placing a second. */
+  idempotencyKey?: string,
 ) {
   return apiFetch<{
     order: Order;
+    /** null when a replayed checkout's order is no longer waiting for payment. */
     paymentIntent: {
       provider: 'RAZORPAY';
       referenceId: string;
       mode: 'live' | 'sandbox';
       clientPayload: Record<string, string | number | boolean>;
-    };
+    } | null;
+    replayed?: boolean;
   }>(
     '/api/v1/orders/checkout',
     {
       method: 'POST',
       body: JSON.stringify(payload),
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     },
     token,
   );

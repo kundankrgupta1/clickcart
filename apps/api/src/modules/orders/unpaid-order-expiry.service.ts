@@ -57,7 +57,8 @@ export class UnpaidOrderExpiryService implements OnApplicationBootstrap, OnModul
       const due = await this.dataSource.getRepository(Order).find({
         select: { id: true },
         where: {
-          status: OrderStatus.ORDER_PLACED,
+          // ORDER_PLACED: orders created before PAYMENT_PENDING existed (Phase 6).
+          status: In([OrderStatus.PAYMENT_PENDING, OrderStatus.ORDER_PLACED]),
           paymentStatus: In([PaymentStatus.PENDING, PaymentStatus.FAILED]),
           createdAt: LessThan(cutoff),
         },
@@ -89,7 +90,7 @@ export class UnpaidOrderExpiryService implements OnApplicationBootstrap, OnModul
       const order = await manager.findOne(Order, { where: { id: orderId }, lock: { mode: 'pessimistic_write' } });
       if (
         !order ||
-        order.status !== OrderStatus.ORDER_PLACED ||
+        (order.status !== OrderStatus.PAYMENT_PENDING && order.status !== OrderStatus.ORDER_PLACED) ||
         order.paymentStatus === PaymentStatus.PAID ||
         order.paymentStatus === PaymentStatus.REFUNDED ||
         order.createdAt >= cutoff

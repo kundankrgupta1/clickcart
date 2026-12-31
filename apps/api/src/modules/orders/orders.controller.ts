@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto, QuoteDto, UpdateOrderStatusDto, VerifyPaymentDto } from './dto/order.dto';
 import { ManualCourierDto, ManualShipmentStatusDto } from './dto/shipment-admin.dto';
@@ -27,12 +27,14 @@ export class OrdersController {
   @Post('orders/checkout')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  @ApiHeader({ name: 'Idempotency-Key', required: false, description: 'Same key and body again returns the first order instead of a new one' })
   @ApiOperation({ summary: 'Create order for authenticated customer and initialize Razorpay payment' })
   checkout(
     @Body() dto: CreateOrderDto,
     @CurrentUser() user: AuthUserPayload,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.ordersService.createOrder(dto, user.sub);
+    return this.ordersService.createOrder(dto, user.sub, idempotencyKey);
   }
 
   @Post('orders/:orderNumber/verify-payment')

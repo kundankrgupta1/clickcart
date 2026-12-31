@@ -178,3 +178,23 @@ All admin routes are central admin only and answer 401 without a token.
 - **Changed:** `PUT /admin/orders/:id/status` to SHIPPED or later gives 400 while an active parcel has no AWB.
 - **Changed:** delivery estimates (delivery check, cart estimate) add dispatchDate, source, provider, ruleRef, calculatedAt and isEstimate. A new unavailable reason is NO_DELIVERY_DATE.
 - **Changed:** customer order parcels add estimatedDeliveryStart, estimatedDispatchDate and deliveryDateIsEstimate (always true).
+
+## Payments (Phase 6, 2026-12-31)
+
+- **New:** `POST /api/v1/payments/razorpay/webhook`.
+  - Takes the raw body (at most 256 KB). Headers: `X-Razorpay-Signature` (required), `X-Razorpay-Event-Id` (optional).
+  - 200 returns `{ outcome, eventId, eventType, orderNumber, message }`. outcome is APPLIED, DUPLICATE, NO_ORDER, AMOUNT_MISMATCH, LATE_PAYMENT or IGNORED.
+  - 400 for a bad signature or a body that is not a Razorpay event; 503 without `RAZORPAY_WEBHOOK_SECRET`; 5xx on processing errors, so Razorpay retries.
+- **Changed:** `POST /api/v1/orders/checkout`.
+  - Optional `Idempotency-Key` header.
+  - The response gains `replayed`. `paymentIntent` can be null on a replay when the order is no longer waiting for payment.
+  - 422: same key, different request. 400: malformed key. The new order's status is PAYMENT_PENDING.
+- **Changed:** `POST /orders/:orderNumber/verify-payment`.
+  - Confirms the order (PAYMENT_PENDING to ORDER_PLACED) and sends the confirmation email.
+  - Does nothing if the webhook already confirmed the order.
+  - 409 if the payment arrived after the order was cancelled.
+- **Changed:** `PUT /admin/orders/:id/status`. From PAYMENT_PENDING only CANCELLED is accepted, and PAYMENT_PENDING can never be the target (400).
+- **Changed:** admin orders carry gatewayPaymentId, paidAt, paymentConfirmedVia and paymentIssue.
+- **New (central admin; 401 without a token):**
+  - `GET /api/v1/admin/payments/reconciliation?days=1..90` returns the report with gateway info, counts and issues (kind, severity, order, message).
+  - `GET /api/v1/admin/payments/events?limit=1..200` returns the latest payment signals.

@@ -160,3 +160,17 @@ These are defaults chosen for Phase 4. The owner can change them.
 - **BR-DEL-003** Delivery window: pickup + minimum transit, to pickup + maximum transit + buffer, counted in courier delivery days.
 - **BR-DEL-004** Times are in the warehouse time zone (IST). Dates are shown and stored as estimates, never as commitments.
 - **BR-DEL-005** If no date can be found within 90 days, the item is reported as NO_DELIVERY_DATE and cannot be ordered.
+
+## Payments and checkout (FR-PAY-005/006/007, FR-ORD-004)
+
+- **BR-PAY-010** A new order is PAYMENT_PENDING, with its stock reserved. Only a confirmed payment moves it to ORDER_PLACED. An admin can cancel it but cannot move it forward, and nothing else can set PAYMENT_PENDING.
+- **BR-PAY-011** A payment is confirmed by a valid checkout signature for that order, or by a signed Razorpay payment.captured or order.paid event. That event must be for the order's Razorpay order id, with exactly the order total in INR.
+- **BR-PAY-012** A capture for the wrong amount or currency never marks an order paid. The order is flagged AMOUNT_MISMATCH for a person to check.
+- **BR-PAY-013** A payment that arrives after the order was cancelled leaves it cancelled. The order is flagged PAID_AFTER_CANCELLATION (refund due).
+- **BR-PAY-014** Each webhook event is applied at most once, keyed by its event id. A second event for an order already paid changes nothing. A second, different payment on a paid order is reported as a possible refund.
+- **BR-PAY-015** payment.failed sets payment FAILED only on an unpaid order. A later successful payment still confirms it until the order expires.
+- **BR-PAY-016** refund.processed sets REFUNDED only once Razorpay has refunded the full order total. A partial refund is only noted.
+- **BR-PAY-017** Unsigned or badly signed webhook calls are refused and not recorded.
+- **BR-PAY-018** Reconciliation reports and never changes an order.
+- **BR-ORD-010** Checkout with an `Idempotency-Key` (8 to 100 letters, digits or - _ : .) is processed at most once per customer and key. Repeating the same request returns the first order. A different request with the same key gets 422.
+- **BR-ORD-011** Unpaid orders (PAYMENT_PENDING) are not sales. Revenue figures and sales reports leave them out.

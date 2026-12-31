@@ -7,6 +7,7 @@ import {
   OneToMany,
   ManyToOne,
   JoinColumn,
+  Check,
 } from 'typeorm';
 import { User } from './user.entity';
 import { OrderStatus, PaymentProvider, PaymentStatus } from './enums';
@@ -25,7 +26,13 @@ export interface ShippingAddressSnapshot {
   countryCode: string;
 }
 
+export type PaymentConfirmedVia = 'CLIENT_CALLBACK' | 'WEBHOOK';
+/** Something about this payment needs a person: money taken for a cancelled order, or a wrong amount. */
+export type PaymentIssue = 'PAID_AFTER_CANCELLATION' | 'AMOUNT_MISMATCH';
+
 @Entity('orders')
+@Check('chk_orders_payment_confirmed_via', "\"payment_confirmed_via\" IS NULL OR \"payment_confirmed_via\" IN ('CLIENT_CALLBACK', 'WEBHOOK')")
+@Check('chk_orders_payment_issue', "\"payment_issue\" IS NULL OR \"payment_issue\" IN ('PAID_AFTER_CANCELLATION', 'AMOUNT_MISMATCH')")
 export class Order {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -88,7 +95,7 @@ export class Order {
   @Column({ name: 'total_cents', type: 'int' })
   totalCents: number;
 
-  @Column({ type: 'enum', enum: OrderStatus, default: OrderStatus.ORDER_PLACED })
+  @Column({ type: 'enum', enum: OrderStatus, default: OrderStatus.PAYMENT_PENDING })
   status: OrderStatus;
 
   @Column({ name: 'payment_provider', type: 'enum', enum: PaymentProvider })
@@ -99,6 +106,19 @@ export class Order {
 
   @Column({ name: 'payment_reference', type: 'varchar', length: 180, nullable: true })
   paymentReference: string | null;
+
+  /** The gateway's payment id (Razorpay pay_...), once paid. */
+  @Column({ name: 'gateway_payment_id', type: 'varchar', length: 80, nullable: true })
+  gatewayPaymentId: string | null;
+
+  @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
+  paidAt: Date | null;
+
+  @Column({ name: 'payment_confirmed_via', type: 'varchar', length: 20, nullable: true })
+  paymentConfirmedVia: PaymentConfirmedVia | null;
+
+  @Column({ name: 'payment_issue', type: 'varchar', length: 30, nullable: true })
+  paymentIssue: PaymentIssue | null;
 
   @Column({ name: 'courier_name', type: 'varchar', length: 100, nullable: true })
   courierName: string | null;

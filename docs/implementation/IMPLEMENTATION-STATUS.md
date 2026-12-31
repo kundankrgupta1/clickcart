@@ -134,7 +134,7 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - PDF import reads the text layer only. Scanned invoices need OCR, which is not built. Supplier invoice prices are usually cost before GST, and the page says so.
 - Imported products have no photos and default shipping sizes (500 g, 20 × 15 × 5 cm).
 
-## Phase 5: logistics and delivery estimates (2026-12-31, not committed)
+## Phase 5: logistics and delivery estimates (2026-12-31, commit fc43f1b)
 
 - Courier interface (`fulfillment/logistics/logistics-provider.interface.ts`): serviceability, rates, estimate, create, cancel and track a shipment, test connection, and a list of what each provider can do.
 - Manual mode is the only provider (`MANUAL`). It answers serviceability, rates and estimates from the admin rate card. It never books a shipment or makes up an AWB: create returns "manual action required".
@@ -155,3 +155,33 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - The webhook is the existing shared-secret one, with forward-only events. No new retry queue.
 - Admin order status "Shipped" now needs an AWB on every parcel.
 - The Logistics page and the courier panel compile and load, but were not used in a browser.
+
+## Phase 6: checkout and payments (2026-12-31, not committed)
+
+- **PAYMENT_PENDING order status.** Checkout now creates the order as PAYMENT_PENDING with its stock reserved. It becomes ORDER_PLACED only when the payment is confirmed. An admin can cancel a waiting order but cannot move it forward. Sales figures and reports leave these orders out. The confirmation email is sent when the payment is confirmed, not at checkout.
+- **Razorpay webhook** (`POST /api/v1/payments/razorpay/webhook`). The signature is checked over the exact body. Each event is applied once, keyed by `X-Razorpay-Event-Id` (or by a hash of the body if that header is missing).
+  - payment.captured and order.paid confirm the order.
+  - payment.failed marks the attempt failed.
+  - refund.processed records the refund, and marks the order REFUNDED once it is refunded in full.
+  - A wrong amount or currency flags the order and does not mark it paid.
+  - Money arriving after the order expired leaves it cancelled and flags it "refund due".
+  - Processing errors answer 5xx, so Razorpay retries.
+- **One confirmation path.** The browser callback and the webhook use the same code and lock the same order row, so whichever arrives second changes nothing.
+- **Checkout idempotency.** `Idempotency-Key` on `POST /orders/checkout`, per customer. The same key with the same request returns the first order and its payment; with a different request it gets 422. The storefront sends a key with each checkout attempt.
+- **Payment events log** (`payment_events`). Every webhook and checkout confirmation is recorded, with what it did. It keeps only ids, amount, currency and a hash of the body; no customer contact or card details.
+- **Payment reconciliation.** Admin > Payments & Reconciliation (`GET /admin/payments/reconciliation`) lists:
+  - refunds due, wrong amounts and unmatched webhooks;
+  - orders moving forward without payment;
+  - unpaid orders the expiry job missed.
+
+  With live keys it also compares each order with Razorpay's payments for it. It only reports and never changes an order.
+- **Local test sender.** `npm run webhook:test -- --order <number>` sends a signed sample event to the local API.
+
+### Known limits
+
+- **Signed events have not been tried over HTTP.** `RAZORPAY_WEBHOOK_SECRET` is not set in this environment, so the route currently answers 503. The full signed flow was tested inside the API code against the real database. After adding the secret, restart the API.
+- **No live Razorpay keys.** The comparison with Razorpay (`orders.fetchPayments`) is written against the Razorpay SDK 2.9.8 types but has not been called. There is also no public HTTPS address, so Razorpay cannot reach the webhook yet.
+- **Refunds cannot be issued from Admin.** "Refund due" is a flag to act on in the Razorpay dashboard; issuing refunds comes in Phase 8. A partial refund is only noted on the order.
+- **Idempotency keys never expire.** A customer's key cannot be reused. The storefront makes a new one for each attempt.
+- **No rate limit on the webhook route.** It accepts at most 256 KB, and unsigned requests are refused without being recorded.
+- **Screens not tried in a browser.** The Payments page, the Orders badges and the storefront payment-pending messages compile and load, but nobody has used them.

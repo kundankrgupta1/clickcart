@@ -125,6 +125,18 @@ export function OrderTrackingClient({
           </p>
         </div>
 
+        {order.status === 'PAYMENT_PENDING' && (
+          <p role="status" className="w-full rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <strong>Waiting for payment.</strong> Your items are held for a short time. If money has already been
+            taken, the order is confirmed automatically once the payment gateway tells us. Otherwise it is cancelled
+            and nothing is charged.
+          </p>
+        )}
+        {order.status === 'CANCELLED' && order.paymentStatus === 'PAID' && (
+          <p role="status" className="w-full rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Your payment arrived after this order had expired, so it was not processed. The amount will be refunded.
+          </p>
+        )}
         {order.courierName && (
           <Card className="bg-brand-subtle px-4 py-3 text-xs">
             <p className="font-bold text-brand-ink">{order.courierName}</p>

@@ -152,3 +152,33 @@ All run on this machine; none needs a browser.
 - Type checks: API, admin, web and WMS are all clean.
 - Dev servers: `/logistics` and `/orders` (admin) and `/cart` (web) return HTTP 200. `/api/v1/admin/logistics` returns 401 without a token.
 - **Not run:** the Logistics page and the courier panel in a browser; an order placed end to end through checkout from GOP-01 (it has no stock).
+
+## Phase 6 checks (2026-12-31)
+
+- **Jest.** Whole API, one worker at a time: 17 suites, 189 tests, all pass. New tests:
+  - payment-webhook spec (18): signature, parsing without personal data, canonical hashing, captured/duplicate/order.paid/amount/late/failed/ignored/unknown order/refunds/bad signature/no secret, the body hash used as the event id, and the Razorpay comparison;
+  - payment-safety spec: confirmation and a single email, payment after cancellation, expiry of PAYMENT_PENDING and older orders;
+  - order-transitions spec: PAYMENT_PENDING rules.
+- **Phase 6 integration: 32/32.** It runs against the real database, with real checkout through OrdersService, pricing and the GOP-01 route. Part 1 runs in one transaction that is rolled back. It checks:
+  - checkout gives PAYMENT_PENDING, reserves stock and sends no email;
+  - an admin cannot pack the order;
+  - a signed webhook confirms it, and a redelivery is a duplicate;
+  - the event row holds no payload;
+  - the browser callback after the webhook does nothing;
+  - the Idempotency-Key replays (same order, same payment, no second reservation), gives 422 for a different request and 400 for a malformed key;
+  - a wrong amount is flagged;
+  - expiry releases stock, and a payment after that gives LATE_PAYMENT;
+  - an unknown order gives NO_ORDER, and a bad signature gives 400 with nothing recorded;
+  - reconciliation reports the refund due and the unmatched event, says Razorpay was not checked, and changes nothing.
+
+  Part 2 races two real connections on one key. The second request waits; it runs as new if the first rolls back and gets nothing if the first commits. Its test row is deleted afterwards.
+- **Re-run after Phase 6.** Phase 5 (20/20), Phase 4 (30/30), Phase 3 pricing (all pass), import (13/13).
+- **Type checks.** API, admin, web and WMS are all clean.
+- **Dev servers.**
+  - The webhook route answers (503: no secret set yet).
+  - The admin payments routes answer 401 without a token, as does checkout.
+  - `/payments` and `/orders` (admin) and `/checkout` (web) return HTTP 200.
+- **Not run:**
+  - a signed webhook over HTTP (needs `RAZORPAY_WEBHOOK_SECRET` and an API restart; then use `npm run webhook:test`);
+  - a real Razorpay delivery or the live payments lookup;
+  - the new screens in a browser.

@@ -40,4 +40,13 @@ describe('checkAdminTransition (FR-ORD-001, FR-ORD-002)', () => {
     if (!r.ok) expect(r.reason).toMatch(/payment/i);
     expect(ok(S.ORDER_PLACED, S.SHIPPED, P.FAILED)).toBe(false);
   });
+
+  it('PAYMENT_PENDING (FR-PAY-005): only the gateway confirms it; an admin can only cancel it, and nobody sets it', () => {
+    expect(ok(S.PAYMENT_PENDING, S.CANCELLED, P.PENDING)).toBe(true);
+    expect(ok(S.PAYMENT_PENDING, S.ORDER_PLACED, P.PENDING)).toBe(false);
+    expect(ok(S.PAYMENT_PENDING, S.PACKED, P.PAID)).toBe(false);
+    expect(ok(S.ORDER_PLACED, S.PAYMENT_PENDING)).toBe(false);
+    const r = checkAdminTransition(S.PAYMENT_PENDING, S.SHIPPED, P.PENDING);
+    if (!r.ok) expect(r.reason).toMatch(/waiting for payment/);
+  });
 });

@@ -8,6 +8,8 @@ import {
   OrderItem,
   OrderShipment,
   OrderStatusHistory,
+  PaymentEvent,
+  CheckoutRequest,
   ProductVariant,
 } from '../../database/entities';
 import { FulfillmentModule } from '../fulfillment/fulfillment.module';
@@ -17,6 +19,10 @@ import { OrdersService } from './orders.service';
 import { UnpaidOrderExpiryService } from './unpaid-order-expiry.service';
 import { OrdersController } from './orders.controller';
 import { OrderNotificationService } from './order-notification.service';
+import { PaymentConfirmationService } from './payment-confirmation.service';
+import { PaymentReconciliationService } from './payment-reconciliation.service';
+import { PaymentWebhookController } from './payment-webhook.controller';
+import { PaymentsAdminController } from './payments-admin.controller';
 
 @Module({
   imports: [
@@ -29,12 +35,14 @@ import { OrderNotificationService } from './order-notification.service';
       Cart,
       CartItem,
       OrderShipment,
+      PaymentEvent,
+      CheckoutRequest,
     ]),
     PaymentsModule,
     FulfillmentModule,
   ],
-  controllers: [OrdersController, LogisticsWebhookController],
-  providers: [OrdersService, OrderNotificationService, UnpaidOrderExpiryService],
+  controllers: [OrdersController, LogisticsWebhookController, PaymentWebhookController, PaymentsAdminController],
+  providers: [OrdersService, OrderNotificationService, UnpaidOrderExpiryService, PaymentConfirmationService, PaymentReconciliationService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

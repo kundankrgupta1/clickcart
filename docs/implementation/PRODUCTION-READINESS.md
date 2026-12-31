@@ -19,4 +19,4 @@
 
 ## Required production environment settings (names only)
 
-`NODE_ENV=production`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `LOGISTICS_WEBHOOK_SECRET`, `LOGISTICS_CREDENTIALS_KEY` (32 bytes, base64 or hex; only needed once a courier API provider is added), `ORDER_PAYMENT_TTL_MINUTES` (optional, default 30), plus the existing `DB_*`, JWT and storage settings from `apps/api/.env.example`.
+`NODE_ENV=production`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (and the webhook URL `/api/v1/payments/razorpay/webhook` registered in the Razorpay dashboard over HTTPS), `LOGISTICS_WEBHOOK_SECRET`, `LOGISTICS_CREDENTIALS_KEY` (32 bytes, base64 or hex; only needed once a courier API provider is added), `ORDER_PAYMENT_TTL_MINUTES` (optional, default 30), plus the existing `DB_*`, JWT and storage settings from `apps/api/.env.example`.

@@ -21,6 +21,15 @@ export interface PaymentIntentResult {
  */
 export type PaymentGatewayMode = 'live' | 'sandbox' | 'unavailable';
 
+/** One payment the gateway holds for an order (reconciliation). */
+export interface GatewayPayment {
+  id: string;
+  status: string;
+  amountCents: number;
+  amountRefundedCents: number;
+  currency: string;
+}
+
 export interface PaymentGateway {
   readonly provider: PaymentProvider;
   readonly mode: PaymentGatewayMode;
@@ -30,4 +39,8 @@ export interface PaymentGateway {
    * the gateway order id inside it must equal `expectedReference` (the order's paymentReference).
    */
   verifyPayment(payload: Record<string, string>, expectedReference: string): Promise<boolean>;
+  /** The client payload for an order that already has a gateway reference (checkout replay). No network call. */
+  intentFor(reference: string, amountCents: number, currency: string): PaymentIntentResult;
+  /** Live only: the payments the gateway holds for this gateway order. */
+  fetchOrderPayments?(reference: string): Promise<GatewayPayment[]>;
 }

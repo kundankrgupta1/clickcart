@@ -37,6 +37,8 @@ export enum ProductStatus {
 }
 
 export enum OrderStatus {
+  /** Stock is reserved and the customer has not paid yet (FR-PAY-005). Never fulfilled; expires. */
+  PAYMENT_PENDING = 'PAYMENT_PENDING',
   ORDER_PLACED = 'ORDER_PLACED',
   PACKED = 'PACKED',
   SHIPPED = 'SHIPPED',

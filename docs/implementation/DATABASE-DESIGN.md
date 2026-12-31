@@ -90,3 +90,17 @@ Migration `1798713058185-LogisticsPhase5`, applied, additive only:
 - `order_shipments`: estimated_dispatch_date, estimated_delivery_start, estimate_source (check INTERNAL_RULES / PROVIDER / FALLBACK), estimate_provider, estimate_calculated_at, estimate_rule_ref, logistics_mode (default MANUAL), logistics_provider, awb_source (check MANUAL_ENTRY / PROVIDER), awb_entered_by_admin_id, awb_entered_at.
 - `pincode_serviceability_cache.rule_ref`.
 - Backfill: the one existing parcel with an AWB (ORD-20261217-KDVZ2-S1) is marked MANUAL_ENTRY.
+
+### Phase 6: payments (2026-12-31)
+
+Migration `1798716639352-PaymentsPhase6` (applied after the backup `clickcart-2026-12-31T-before-phase6`):
+
+- **Status enums.** `orders_status_enum` and `order_status_history_status_enum` gain PAYMENT_PENDING; every existing value is kept. The orders status default is now PAYMENT_PENDING.
+- **`orders`.** New columns:
+  - gateway_payment_id, paid_at;
+  - payment_confirmed_via (check: CLIENT_CALLBACK / WEBHOOK);
+  - payment_issue (check: PAID_AFTER_CANCELLATION / AMOUNT_MISMATCH).
+- **`payment_events`.** Columns: provider, source, gateway_event_id, event_type, order_id, gateway order and payment ids, amount, currency, outcome, message, payload_sha256, received_at. A unique index on (provider, gateway_event_id) makes each webhook apply once.
+- **`checkout_requests`.** Columns: scope, idempotency_key, request_sha256, order_id. Unique on (scope, idempotency_key).
+- **Backfill.** Unpaid ORDER_PLACED orders become PAYMENT_PENDING; there were none (the only order is delivered and paid). paid_at is not guessed for old orders.
+- **Down.** Turns PAYMENT_PENDING back into ORDER_PLACED before shrinking the enums.

@@ -24,6 +24,7 @@ const SHIPMENT_STAGE: Record<ShipmentStatus, number> = {
 };
 
 export const ORDER_STAGE: Record<OrderStatus, number> = {
+  [OrderStatus.PAYMENT_PENDING]: -1,
   [OrderStatus.ORDER_PLACED]: 0,
   [OrderStatus.PACKED]: 1,
   [OrderStatus.SHIPPED]: 2,

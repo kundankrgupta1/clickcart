@@ -1164,3 +1164,40 @@ export const setShipmentStatus = (
   body: { status: 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'RTO'; note?: string; location?: string },
   token?: string | null,
 ) => apiFetch<{ shipmentStatus: string; orderStatus: string }>(`/api/v1/admin/shipments/${shipmentId}/status`, { method: 'POST', body: JSON.stringify(body) }, token);
+
+/* ---------------------------------------------------------------- payments (Phase 6, FR-PAY-007) */
+
+export interface ReconciliationIssue {
+  kind: string;
+  severity: 'action' | 'check';
+  orderNumber: string | null;
+  orderId: string | null;
+  message: string;
+}
+export interface ReconciliationReport {
+  generatedAt: string;
+  window: { from: string; to: string; days: number };
+  gateway: { mode: string; checked: boolean; ordersLookedUp: number; note: string };
+  ordersInWindow: number;
+  paidOrders: number;
+  webhookEvents: Record<string, number>;
+  issues: ReconciliationIssue[];
+}
+export interface PaymentEventView {
+  id: string;
+  source: 'WEBHOOK' | 'CLIENT_CALLBACK';
+  gatewayEventId: string;
+  eventType: string;
+  orderId: string | null;
+  gatewayOrderId: string | null;
+  gatewayPaymentId: string | null;
+  amountCents: number | null;
+  currency: string | null;
+  outcome: string;
+  message: string | null;
+  receivedAt: string;
+}
+export const fetchPaymentReconciliation = (days: number, token?: string | null) =>
+  apiFetch<ReconciliationReport>(`/api/v1/admin/payments/reconciliation?days=${days}`, {}, token);
+export const fetchPaymentEvents = (limit: number, token?: string | null) =>
+  apiFetch<PaymentEventView[]>(`/api/v1/admin/payments/events?limit=${limit}`, {}, token);

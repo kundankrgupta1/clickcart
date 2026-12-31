@@ -1,5 +1,7 @@
 export type ProductStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
 export type OrderStatus =
+  /** Stock held while the customer pays; becomes ORDER_PLACED when the payment is confirmed. */
+  | 'PAYMENT_PENDING'
   | 'ORDER_PLACED'
   | 'PACKED'
   | 'SHIPPED'
@@ -238,6 +240,11 @@ export interface Order {
   paymentProvider: PaymentProvider;
   paymentStatus: PaymentStatus;
   paymentReference: string | null;
+  /** Admin views only (Phase 6). */
+  gatewayPaymentId?: string | null;
+  paidAt?: string | null;
+  paymentConfirmedVia?: 'CLIENT_CALLBACK' | 'WEBHOOK' | null;
+  paymentIssue?: 'PAID_AFTER_CANCELLATION' | 'AMOUNT_MISMATCH' | null;
   courierName: string | null;
   trackingNumber: string | null;
   estimatedDeliveryAt: string | null;

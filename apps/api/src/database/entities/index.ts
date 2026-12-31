@@ -37,3 +37,4 @@ export * from './warehouse-holiday.entity';
 export * from './stock-transfer.entity';
 export * from './stock-operation.entity';
 export * from './logistics-settings.entity';
+export * from './payment-event.entity';

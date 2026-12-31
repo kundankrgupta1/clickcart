@@ -10,7 +10,9 @@ import { Order, OrderStatus } from '@/lib/types';
 import { Mail, Truck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+// PAYMENT_PENDING is listed so a waiting order shows its real status; from it only Cancelled is allowed.
 const STATUS_OPTIONS: OrderStatus[] = [
+    'PAYMENT_PENDING',
     'ORDER_PLACED',
     'PACKED',
     'SHIPPED',
@@ -132,7 +134,13 @@ export default function AdminOrdersPage() {
                                         <Badge variant="accent">{order.status.replace(/_/g, ' ')}</Badge>
                                         <Badge variant={order.paymentStatus === 'PAID' ? 'trust' : 'warning'}>
                                             {order.paymentProvider} · {order.paymentStatus}
+                                            {order.paymentConfirmedVia ? ` · ${order.paymentConfirmedVia === 'WEBHOOK' ? 'webhook' : 'checkout'}` : ''}
                                         </Badge>
+                                        {order.paymentIssue && (
+                                            <Badge variant="danger">
+                                                {order.paymentIssue === 'PAID_AFTER_CANCELLATION' ? 'Paid after cancellation: refund due' : 'Payment amount mismatch'}
+                                            </Badge>
+                                        )}
                                     </div>
                                     <p className="mt-1 text-xs text-brand-muted">
                                         {order.customerName} ({order.customerEmail}) · {order.items.length} item(s) ·{' '}

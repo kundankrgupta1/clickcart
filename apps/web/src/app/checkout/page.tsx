@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CreditCard, Lock, ShieldCheck } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
@@ -44,6 +44,8 @@ function CheckoutContent() {
   const [error, setError] = useState<string | null>(null);
   // Order already placed (stock reserved) but not yet paid: "Pay" reopens payment for it.
   const [pending, setPending] = useState<PendingPayment | null>(null);
+  /** One key per checkout attempt: a retry after a network error returns the same order. */
+  const checkoutKey = useRef<string | null>(null);
 
   const applySavedAddress = (addr: UserAddress) => {
     setFullName(addr.fullName);
@@ -123,6 +125,13 @@ function CheckoutContent() {
     setSubmitting(true);
     setError(null);
 
+    if (!pending && !checkoutKey.current) {
+      checkoutKey.current =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    }
+
     try {
       const placed =
         pending ??
@@ -147,9 +156,21 @@ function CheckoutContent() {
             expectedTotalCents: quote?.totals.totalCents,
           },
           token,
-        ));
+          checkoutKey.current ?? undefined,
+        ).catch((err) => {
+          // A network failure may have reached the server: keep the key so a retry replays it.
+          // Any answer from the server (a refusal) means a new attempt gets a new key.
+          if (!(err instanceof TypeError)) checkoutKey.current = null;
+          throw err;
+        }));
       setPending(placed);
       const { order, paymentIntent } = placed;
+      if (!paymentIntent) {
+        // A retried checkout whose order is already paid or closed: show it.
+        clearCart();
+        router.push(`/orders/${order.orderNumber}`);
+        return;
+      }
       const p = paymentIntent.clientPayload;
 
       const proof =
@@ -442,7 +463,7 @@ function CheckoutContent() {
               {submitting
                 ? 'Processing payment...'
                 : pending
-                  ? `Pay ${format(pending.order.totalCents)}${pending.paymentIntent.mode === 'sandbox' ? ' (test payment)' : ''}`
+                  ? `Pay ${format(pending.order.totalCents)}${pending.paymentIntent?.mode === 'sandbox' ? ' (test payment)' : ''}`
                   : `Pay ${format(totalCents)}`}
             </Button>
 

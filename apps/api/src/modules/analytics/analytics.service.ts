@@ -27,7 +27,8 @@ export class AnalyticsService {
       order: { createdAt: 'ASC' },
     });
 
-    const validOrders = orders.filter((o) => o.status !== OrderStatus.CANCELLED);
+    // An unpaid checkout (PAYMENT_PENDING) is not a sale yet.
+    const validOrders = orders.filter((o) => o.status !== OrderStatus.CANCELLED && o.status !== OrderStatus.PAYMENT_PENDING);
     const totalRevenueCents = validOrders.reduce((acc, o) => acc + o.totalCents, 0);
     const totalOrders = validOrders.length;
     const averageOrderValueCents = totalOrders > 0 ? Math.round(totalRevenueCents / totalOrders) : 0;
@@ -86,7 +87,7 @@ export class AnalyticsService {
     const qb = this.orderItemsRepo
       .createQueryBuilder('item')
       .innerJoinAndSelect('item.order', 'order')
-      .where('order.status != :cancelled', { cancelled: OrderStatus.CANCELLED });
+      .where('order.status NOT IN (:...excluded)', { excluded: [OrderStatus.CANCELLED, OrderStatus.PAYMENT_PENDING] });
 
     if (filter.startDate) {
       qb.andWhere('order.createdAt >= :startDate', {

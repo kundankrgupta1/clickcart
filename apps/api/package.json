@@ -11,6 +11,7 @@
         "seed:products": "ts-node -r tsconfig-paths/register src/database/seed-real-products.ts",
         "seed:warehouses": "ts-node -r tsconfig-paths/register src/database/seed-warehouses.ts",
         "admin:reset-password": "ts-node -r tsconfig-paths/register src/database/reset-admin-password.ts",
+        "webhook:test": "ts-node -r tsconfig-paths/register src/database/send-test-razorpay-webhook.ts",
         "test": "jest",
         "typecheck": "tsc --noEmit",
         "migrate:accounts": "ts-node -r tsconfig-paths/register src/database/migrate-split-accounts.ts",

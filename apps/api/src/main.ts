@@ -1,8 +1,9 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { json, urlencoded } from 'express';
+import { json, raw, urlencoded } from 'express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { RAZORPAY_WEBHOOK_PATH } from './modules/orders/payment-webhook.controller';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response.interceptor';
 
@@ -11,6 +12,8 @@ async function bootstrap() {
   // every other route keeps Express's 100 KB default.
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   app.use('/api/v1/admin/products/import', json({ limit: '5mb' }));
+  // Razorpay signs the exact bytes it sends, so this route gets the body unparsed (a Buffer).
+  app.use(RAZORPAY_WEBHOOK_PATH, raw({ type: () => true, limit: '256kb' }));
   app.use(json());
   app.use(urlencoded({ extended: true }));
 
