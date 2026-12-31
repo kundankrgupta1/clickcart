@@ -1,0 +1,166 @@
+import { SeedProductDef, buildSku } from './types';
+
+function skincare(
+  idx: number,
+  brand: string,
+  title: string,
+  slug: string,
+  priceInr: number,
+  compareAtInr: number,
+  volume: string,
+  skinType: string,
+  ingredients: string,
+  fragranceFree: boolean,
+  crueltyFree: boolean,
+  shelfLifeMonths: number,
+  poolIdx: number,
+  featured = false,
+): SeedProductDef {
+  return {
+    categorySlug: 'cosmetics',
+    subcategorySlug: 'skincare-serums',
+    title,
+    slug,
+    brand,
+    shortDescription: `${brand} dermatologist-tested daily formula powered by ${ingredients.split(',')[0]}.`,
+    description: `${title} by ${brand} is formulated for ${skinType.toLowerCase()} with clinical-grade actives (${ingredients}) to restore hydration and healthy skin barrier resilience.`,
+    priceInr,
+    compareAtInr,
+    isFeatured: featured,
+    avgRating: (4.5 + ((idx % 4) * 0.1)).toFixed(2),
+    reviewCount: 112 + idx * 41,
+    returnPolicyDays: 14,
+    warrantySummary: 'Authentic Batch & Expiry Verified',
+    specifications: { skinType, ingredients, fragranceFree, crueltyFree, shelfLifeMonths },
+    highlights: [
+      `Formulated for ${skinType}`,
+      `Key actives: ${ingredients}`,
+      fragranceFree ? '100% Fragrance-free & non-comedogenic' : 'Dermatologist tested formula',
+    ],
+    whatsInTheBox: [`1 × ${title} (${volume})`],
+    aPlusContent: [
+      { title: 'Clinical Formulation Philosophy', body: `Balanced pH treatment delivering targeted concentrations without harsh sulfates or parabens.` },
+    ],
+    variants: [
+      { sku: buildSku('SKN', idx, volume.replace(/\s+/g, '')), attributes: { volume }, priceInr, stockQuantity: idx % 4 === 0 ? 7 : 38, lowStockThreshold: 10 },
+    ],
+    imageSource: { kind: 'pool', pool: 'skincare', index: poolIdx },
+  };
+}
+
+function makeup(
+  idx: number,
+  brand: string,
+  title: string,
+  slug: string,
+  priceInr: number,
+  compareAtInr: number,
+  shade: string,
+  finish: string,
+  ingredients: string,
+  crueltyFree: boolean,
+  poolIdx: number,
+  featured = false,
+): SeedProductDef {
+  return {
+    categorySlug: 'cosmetics',
+    subcategorySlug: 'makeup-lipsticks',
+    title,
+    slug,
+    brand,
+    shortDescription: `${brand} high-pigment ${finish.toLowerCase()} wear enriched with nourishing botanical esters.`,
+    description: `${title} delivers rich one-stroke color payoff in ${shade} with comfortable ${finish.toLowerCase()} all-day wear.`,
+    priceInr,
+    compareAtInr,
+    isFeatured: featured,
+    avgRating: (4.4 + ((idx % 5) * 0.1)).toFixed(2),
+    reviewCount: 95 + idx * 33,
+    returnPolicyDays: 14,
+    warrantySummary: '100% Original Brand Seal',
+    specifications: { finish, ingredients, crueltyFree, shelfLifeMonths: 30 },
+    highlights: [`True-to-pan ${shade} pigment`, `Long-wear ${finish} finish`, 'Enriched with conditioning emollients'],
+    whatsInTheBox: [`1 × ${title}`],
+    aPlusContent: [{ title: 'Weightless Pigment Lock', body: `Micro-fine pigments glide evenly without feathering or dry patches.` }],
+    variants: [
+      { sku: buildSku('MKP', idx, shade.slice(0, 4)), attributes: { shade }, priceInr, stockQuantity: 32 },
+    ],
+    imageSource: { kind: 'pool', pool: 'makeup', index: poolIdx },
+  };
+}
+
+function fragrance(
+  idx: number,
+  brand: string,
+  title: string,
+  slug: string,
+  priceInr: number,
+  compareAtInr: number,
+  volume: string,
+  concentration: string,
+  fragranceNotes: string,
+  poolIdx: number,
+  featured = false,
+): SeedProductDef {
+  return {
+    categorySlug: 'cosmetics',
+    subcategorySlug: 'fragrances',
+    title,
+    slug,
+    brand,
+    shortDescription: `${brand} ${concentration} featuring notes of ${fragranceNotes.split(',').slice(0, 2).join(', ')}.`,
+    description: `${title} opens with vibrant top accords settling into rich, long-lasting heart and base notes (${fragranceNotes}).`,
+    priceInr,
+    compareAtInr,
+    isFeatured: featured,
+    avgRating: (4.6 + ((idx % 4) * 0.1)).toFixed(2),
+    reviewCount: 74 + idx * 27,
+    returnPolicyDays: 14,
+    warrantySummary: 'Batch Code & Authenticity Verified',
+    specifications: { concentration, fragranceNotes },
+    highlights: [`Authentic ${concentration} formulation`, `Notes: ${fragranceNotes}`, '8+ hour sillage & skin longevity'],
+    whatsInTheBox: [`1 × ${title} (${volume}) Atomizer`],
+    aPlusContent: [{ title: 'Olfactory Pyramid', body: `Crafted by master perfumers: ${fragranceNotes}.` }],
+    variants: [
+      { sku: buildSku('FRG', idx, volume.replace(/\s+/g, '')), attributes: { volume }, priceInr, stockQuantity: idx % 5 === 0 ? 5 : 22, lowStockThreshold: 8 },
+    ],
+    imageSource: { kind: 'pool', pool: 'fragrances', index: poolIdx },
+  };
+}
+
+export const COSMETICS_PRODUCTS: SeedProductDef[] = [
+  // ================= COSMETICS -> SKINCARE & SERUMS (10 Real Products) =================
+  skincare(1, 'The Ordinary', 'The Ordinary Niacinamide 10% + Zinc 1% Oil Control Serum', 'the-ordinary-niacinamide-10-zinc-1', 600, 695, '30 ml', 'Oily & Combination', '10% Niacinamide (Vitamin B3), 1% Zinc PCA, Tamarindus Indica Seed Gum', true, true, 24, 0, true),
+  skincare(2, 'Minimalist', 'Minimalist 10% Vitamin C Face Serum for Glowing Skin', 'minimalist-10-vitamin-c-serum', 664, 699, '30 ml', 'All Skin Types', '10% Ethyl Ascorbic Acid, 1% Acetyl Glucosamine, Centella Water', true, true, 18, 1, true),
+  skincare(3, 'CeraVe', 'CeraVe Moisturizing Cream for Dry to Very Dry Skin', 'cerave-moisturizing-cream', 1490, 1650, '100 ml', 'Dry & Sensitive', 'Ceramides NP, AP & EOP, Hyaluronic Acid, MVE Technology Glycerin', true, false, 36, 2),
+  skincare(4, 'La Roche-Posay', 'La Roche-Posay Anthelios UVMune 400 Invisible Fluid SPF 50+', 'la-roche-posay-anthelios-spf50', 2250, 2450, '50 ml', 'All Skin Types', 'Mexoryl 400, Netlock Technology, Vitamin E, La Roche-Posay Thermal Spring Water', true, false, 24, 3),
+  skincare(5, 'Cetaphil', 'Cetaphil Gentle Skin Cleanser Hydrating Face Wash', 'cetaphil-gentle-skin-cleanser', 399, 449, '100 ml', 'Dry & Sensitive', 'Niacinamide (Vitamin B3), Panthenol (Pro-Vitamin B5), Hydrating Glycerin', true, true, 36, 4),
+  skincare(6, 'Plum', 'Plum 15% Vitamin C Face Serum with Mandarin', 'plum-15-vitamin-c-mandarin-serum', 595, 790, '30 ml', 'All Skin Types', '15% Ethyl Ascorbic Acid, Japanese Mandarin Extract, Kakadu Plum', true, true, 24, 5),
+  skincare(7, 'Dot & Key', 'Dot & Key Barrier Repair + Hydrating Ceramide Cream', 'dot-and-key-barrier-repair-ceramide-cream', 395, 449, '100 ml', 'Dry & Sensitive', '5 Essential Ceramides, Hyaluronic Acid, Japanese Rice Water, Probiotics', true, true, 24, 6),
+  skincare(8, 'Kiehl’s', 'Kiehl’s Ultra Facial Cream 24-Hour Daily Hydrator', 'kiehls-ultra-facial-cream', 3100, 3400, '50 ml', 'All Skin Types', '4.5% Glacial Glycoprotein, Squalane, Pro-Ceramides', true, false, 24, 7),
+  skincare(9, 'Paula’s Choice', 'Paula’s Choice Skin Perfecting 2% BHA Liquid Exfoliant', 'paulas-choice-2-bha-liquid-exfoliant', 1200, 1350, '30 ml', 'Acne-Prone', '2% Salicylic Acid (BHA), Green Tea Extract, Methylpropanediol', true, true, 24, 8),
+  skincare(10, 'Neutrogena', 'Neutrogena Hydro Boost Water Gel Moisturizer', 'neutrogena-hydro-boost-water-gel', 990, 1150, '50 ml', 'Oily & Combination', 'Purified Hyaluronic Acid, Natural Moisturizing Factor Amino Acids, Electrolytes', false, false, 36, 9),
+
+  // ================= COSMETICS -> MAKEUP & LIPSTICKS (10 Real Products) =================
+  makeup(1, 'MAC', 'MAC Retro Matte Lipstick — Ruby Woo Iconic Red', 'mac-retro-matte-ruby-woo', 2350, 2500, 'Ruby Matte', 'Matte', 'Octyldodecanol, Ricinus Communis Seed Oil, Tocopheryl Acetate (Vitamin E)', false, 0, true),
+  makeup(2, 'Maybelline', 'Maybelline SuperStay Vinyl Ink Liquid Lipcolor', 'maybelline-superstay-vinyl-ink', 699, 849, 'Berry Wine', 'Satin', 'Isododecane, Trimethylsiloxysilicate, Aloe Barbadensis Leaf Extract, Vitamin E', false, 1, true),
+  makeup(3, 'Charlotte Tilbury', 'Charlotte Tilbury Matte Revolution Lipstick — Pillow Talk', 'charlotte-tilbury-matte-pillow-talk', 3150, 3450, 'Nude Rose', 'Matte', 'Lipstick Tree Extract, Orchid Extract, Triglycerides, 3D Glowing Pigments', true, 2),
+  makeup(4, 'Nykaa', 'Nykaa So Matte! Creamy Long-Wear Lipstick', 'nykaa-so-matte-lipstick', 449, 499, 'Caramel Bronze', 'Matte', 'Jojoba Oil, Vitamin E, Shea Butter, Candelilla Wax', true, 3),
+  makeup(5, 'Lakmé', 'Lakmé 9 to 5 Primer + Matte Lip Color', 'lakme-9to5-primer-matte-lipstick', 499, 575, 'Ruby Matte', 'Matte', 'Built-In Smoothing Silicone Primer, Mineral Matte Pigments, Argan Oil', false, 4),
+  makeup(6, 'Rare Beauty', 'Rare Beauty Soft Pinch Liquid Blush', 'rare-beauty-soft-pinch-liquid-blush', 2900, 3200, 'Nude Rose', 'Dewy', 'Lotus Extract, Gardenia Extract, White Water Lily, Sunflower Seed Oil', true, 5),
+  makeup(7, 'Fenty Beauty', 'Fenty Beauty Gloss Bomb Universal Lip Luminizer', 'fenty-beauty-gloss-bomb-luminizer', 2250, 2490, 'Caramel Bronze', 'Sheer Gloss', 'Shea Butter, Vitamin A, Peach-Vanilla Conditioning Complex', true, 6),
+  makeup(8, 'L’Oréal Paris', 'L’Oréal Paris Infallible 32H Fresh Wear Foundation SPF 25', 'loreal-infallible-32h-foundation', 1099, 1299, 'Warm Beige', 'Satin', 'Oxygen Technology Micro-Spheres, Vitamin C Derivative, SPF 25 Filters', false, 7),
+  makeup(9, 'Clinique', 'Clinique Almost Lipstick — Black Honey', 'clinique-almost-lipstick-black-honey', 2350, 2550, 'Berry Wine', 'Sheer Gloss', 'Ricinus Communis Castor Seed Oil, Trio of Conditioning Emollients', false, 8),
+  makeup(10, 'NARS', 'NARS Radiant Creamy Concealer', 'nars-radiant-creamy-concealer', 2950, 3150, 'Warm Beige', 'Satin', 'Magnolia Bark Extract, Grape Seed Extract, Vitamin E, Mineral Tone Powder', false, 9),
+
+  // ================= COSMETICS -> FRAGRANCES & PERFUMES (10 Real Products) =================
+  fragrance(1, 'Dior', 'Dior Sauvage Eau de Parfum Spray', 'dior-sauvage-eau-de-parfum', 11200, 12500, '100 ml', 'Eau de Parfum (EDP)', 'Calabrian Bergamot, Sichuan Pepper, Ambroxan, Papua New Guinean Vanilla', 0, true),
+  fragrance(2, 'Chanel', 'Chanel Bleu de Chanel Eau de Parfum', 'chanel-bleu-de-chanel-edp', 12900, 13900, '100 ml', 'Eau de Parfum (EDP)', 'Grapefruit, Pink Pepper, Nutmeg, Incense, New Caledonian Sandalwood, Cedar', 1, true),
+  fragrance(3, 'Giorgio Armani', 'Armani Acqua di Giò Profondo Eau de Parfum', 'armani-acqua-di-gio-profondo-edp', 9800, 10900, '100 ml', 'Eau de Parfum (EDP)', 'Green Mandarin, Marine Notes, Rosemary, Lavender, Patchouli, Mineral Musk', 2),
+  fragrance(4, 'Yves Saint Laurent', 'YSL Black Opium Eau de Parfum', 'ysl-black-opium-edp', 8950, 9900, '50 ml', 'Eau de Parfum (EDP)', 'Black Coffee Accord, White Orange Blossom, Jasmine, Madagascar Vanilla, Cedarwood', 3),
+  fragrance(5, 'Carolina Herrera', 'Carolina Herrera Good Girl Eau de Parfum', 'carolina-herrera-good-girl-edp', 7800, 8600, '50 ml', 'Eau de Parfum (EDP)', 'Almond, Coffee, Jasmine Sambac, Tuberose, Tonka Bean, Roasted Cocoa', 4),
+  fragrance(6, 'Jo Malone', 'Jo Malone London Wood Sage & Sea Salt Cologne', 'jo-malone-wood-sage-sea-salt', 12200, 13200, '100 ml', 'Eau de Toilette (EDT)', 'Ambrette Seeds, Sea Salt Mineral Accord, Sage, Red Algae, Driftwood', 5),
+  fragrance(7, 'Forest Essentials', 'Forest Essentials Iced Pomegranate & Kerala Lime Mist', 'forest-essentials-body-mist', 2650, 2950, '100 ml', 'Eau de Toilette (EDT)', 'Cold-Pressed Pomegranate, Malabar Lime, Natural Grain Alcohol, Spring Water', 6),
+  fragrance(8, 'Skinn by Titan', 'Skinn by Titan Raw Eau de Parfum for Men', 'skinn-titan-raw-edp', 2595, 2795, '100 ml', 'Eau de Parfum (EDP)', 'Crisp Bergamot, Mandarin, Violet Leaves, Indonesian Patchouli, Gaiac Wood', 7),
+  fragrance(9, 'Versace', 'Versace Eros Flame Eau de Parfum', 'versace-eros-flame-edp', 8450, 9400, '100 ml', 'Eau de Parfum (EDP)', 'Chinotto Accord, Black Pepper, Rosemary, Pepperwood, Texas Cedar, Vetiver', 8),
+  fragrance(10, 'Tom Ford', 'Tom Ford Oud Wood Eau de Parfum', 'tomford-oud-wood-edp', 21500, 23200, '50 ml', 'Extrait de Parfum', 'Rare Oud Wood, Brazilian Rosewood, Cardamom, Sichuan Pepper, Sandalwood, Tonka', 9),
+];

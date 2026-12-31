@@ -4,12 +4,15 @@ import * as path from 'path';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as entities from './entities';
-import { Category, Subcategory, User, UserRole } from './entities';
+import { Admin, AdminRole } from './entities';
 import { CORE_CATEGORIES } from '../modules/categories/category-schemas';
+import { syncCoreCategories } from '../modules/categories/sync-core-categories';
+import { MIGRATION_OPTIONS } from './db-options';
+import { pendingMigrations } from '../modules/health/migration-status';
 
 /**
  * Initializes required structural data in PostgreSQL:
- * 1. The 8 core product categories and their dynamic attribute schemas.
+ * 1. The 5 core product categories and their dynamic attribute schemas.
  * 2. An initial Admin account only if SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are provided.
  * Contains zero dummy products, reviews, or orders.
  */
@@ -43,81 +46,53 @@ async function runSeed() {
           database: process.env.DB_NAME || 'ecom_db',
           ssl,
           entities: Object.values(entities).filter((e) => typeof e === 'function'),
-          synchronize: true,
+          ...MIGRATION_OPTIONS, // schema comes from migrations, never synchronize
         }
       : {
           type: 'postgres',
           url: process.env.DATABASE_URL || 'postgresql://ecom_user:ecom_password@localhost:5432/ecom_db',
           ssl,
           entities: Object.values(entities).filter((e) => typeof e === 'function'),
-          synchronize: true,
+          ...MIGRATION_OPTIONS, // schema comes from migrations, never synchronize
         },
   );
 
   await dataSource.initialize();
+
+  const pending = await pendingMigrations(dataSource);
+
+  if (pending.length) {
+
+    throw new Error(`Run "npm run migration:run" first. Pending: ${pending.join(', ')}`);
+
+  }
   console.log('Connected to PostgreSQL for schema/category initialization...');
 
-  const categoryRepo = dataSource.getRepository(Category);
-  const subcategoryRepo = dataSource.getRepository(Subcategory);
-  for (const def of CORE_CATEGORIES) {
-    let cat = await categoryRepo.findOne({ where: { slug: def.slug } });
-    if (!cat) {
-      cat = categoryRepo.create({
-        name: def.name,
-        slug: def.slug,
-        description: def.description,
-        iconName: def.iconName,
-        displayOrder: def.displayOrder,
-        attributeSchema: def.attributeSchema,
-        isActive: true,
-      });
-    } else {
-      cat.attributeSchema = def.attributeSchema;
-      cat.description = def.description;
-      cat.iconName = def.iconName;
-      cat.displayOrder = def.displayOrder;
-    }
-    const savedCat = await categoryRepo.save(cat);
-
-    for (const subDef of def.subcategories) {
-      let sub = await subcategoryRepo.findOne({ where: { slug: subDef.slug } });
-      if (!sub) {
-        sub = subcategoryRepo.create({
-          categoryId: savedCat.id,
-          name: subDef.name,
-          slug: subDef.slug,
-          description: subDef.description,
-          displayOrder: subDef.displayOrder,
-          attributeSchema: subDef.attributeSchema,
-          isActive: true,
-        });
-      } else {
-        sub.categoryId = savedCat.id;
-        sub.name = subDef.name;
-        sub.description = subDef.description;
-        sub.displayOrder = subDef.displayOrder;
-        sub.attributeSchema = subDef.attributeSchema;
-      }
-      await subcategoryRepo.save(sub);
-    }
-  }
+  const sync = await syncCoreCategories(dataSource.manager);
   console.log(`Synced ${CORE_CATEGORIES.length} core categories and their subcategories.`);
+  if (sync.retiredCategorySlugs.length) {
+    console.log(
+      `Deactivated retired categories: ${sync.retiredCategorySlugs.join(', ')} (${sync.archivedProducts} products archived).`,
+    );
+  }
 
   const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const adminPassword = process.env.SEED_ADMIN_PASSWORD;
   if (adminEmail && adminPassword) {
-    const userRepo = dataSource.getRepository(User);
-    const existing = await userRepo.findOne({ where: { email: adminEmail } });
+    // Internal accounts live in `admins` (separate from storefront `users`).
+    const adminRepo = dataSource.getRepository(Admin);
+    const existing = await adminRepo.findOne({ where: { email: adminEmail } });
     if (!existing) {
-      await userRepo.save(
-        userRepo.create({
+      await adminRepo.save(
+        adminRepo.create({
           email: adminEmail,
           passwordHash: await bcrypt.hash(adminPassword, 10),
-          fullName: process.env.SEED_ADMIN_NAME || 'Store Administrator',
-          role: UserRole.ADMIN,
+          name: process.env.SEED_ADMIN_NAME || 'Store Administrator',
+          role: AdminRole.SUPER_ADMIN,
+          warehouseId: null,
         }),
       );
-      console.log(`Created admin user: ${adminEmail}`);
+      console.log(`Created super admin: ${adminEmail}`);
     }
   }
 

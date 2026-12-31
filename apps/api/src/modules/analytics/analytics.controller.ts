@@ -1,17 +1,12 @@
-import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Query, Res } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { AnalyticsService } from './analytics.service';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../../common/guards/roles.guard';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { UserRole } from '../../database/entities/enums';
+import { CentralAdminOnly } from '../../common/decorators/roles.decorator';
 
 @ApiTags('Admin Analytics & Reports')
 @Controller('api/v1/admin/analytics')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
-@ApiBearerAuth()
+@CentralAdminOnly()
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 

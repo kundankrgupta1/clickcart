@@ -24,10 +24,11 @@ import { useCurrency } from '@/context/CurrencyContext';
 import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
 import { useWishlist } from '@/context/WishlistContext';
-import { recordProductVisit, submitProductQuestion, submitProductReview } from '@/lib/api-client';
+import { fetchProductOffers, ProductOffers, recordProductVisit, submitProductQuestion, submitProductReview } from '@/lib/api-client';
 import { buildLoginHref } from '@/lib/auth-redirect';
 import { Badge, Card } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/button';
+import { DeliveryWidget } from '@/components/delivery/DeliveryWidget';
 
 export function ProductDetailClient({ initialProduct }: { initialProduct: Product }) {
   const router = useRouter();
@@ -78,6 +79,14 @@ export function ProductDetailClient({ initialProduct }: { initialProduct: Produc
   }, [product.variants]);
 
   const activeVariant = selectedVariant || product.variants?.[0];
+
+  // Master §11: live automatic offers, priced by the server exactly as the cart will charge them.
+  const [offers, setOffers] = useState<ProductOffers | null>(null);
+  useEffect(() => {
+    fetchProductOffers(product.id).then(setOffers);
+  }, [product.id]);
+  const variantOffer = offers?.variants.find((v) => v.variantId === activeVariant?.id);
+  const conditionalOffers = (offers?.offers ?? []).filter((o) => o.benefit === 'FREE_SHIPPING' || o.minOrderCents != null);
   const availableStock = activeVariant
     ? Math.max(0, activeVariant.stockQuantity - activeVariant.reservedQuantity)
     : 0;
@@ -296,15 +305,40 @@ export function ProductDetailClient({ initialProduct }: { initialProduct: Produc
               <span className="tabular-nums text-3xl font-extrabold text-brand-ink">
                 {format(activeVariant?.priceCents ?? product.basePriceCents)}
               </span>
-              {product.compareAtCents &&
-                product.compareAtCents > (activeVariant?.priceCents ?? product.basePriceCents) && (
+              {(() => {
+                const price = activeVariant?.priceCents ?? product.basePriceCents;
+                // Per-SKU MRP first; the product MRP only when it is not below this SKU's price.
+                const mrp =
+                  activeVariant?.mrpCents != null
+                    ? activeVariant.mrpCents
+                    : product.compareAtCents != null && product.compareAtCents >= price
+                      ? product.compareAtCents
+                      : null;
+                return mrp != null && mrp > price ? (
                   <span className="tabular-nums text-base text-slate-400 line-through">
-                    {format(product.compareAtCents)}
+                    <span className="visually-hidden">MRP </span>
+                    {format(mrp)}
                   </span>
-                )}
+                ) : null;
+              })()}
             </div>
+            {variantOffer?.offerPriceCents != null && (
+              <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                <span className="font-bold">{format(variantOffer.offerPriceCents)}</span> with {variantOffer.offerLabel}, applied automatically in your cart.
+              </p>
+            )}
+            {conditionalOffers.length > 0 && (
+              <ul className="mt-2 space-y-1 text-xs text-emerald-800">
+                {conditionalOffers.map((o) => (
+                  <li key={o.id}>
+                    {o.label}
+                    {o.minOrderCents != null ? ` on orders of ${format(o.minOrderCents)} or more` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="mt-1 text-xs font-medium text-brand-muted">
-              Inclusive of quality inspection · Taxes &amp; duties calculated at checkout
+              Inclusive of all taxes (GST){variantOffer?.offerPriceCents != null ? '' : ' · You pay the price shown'}
             </p>
           </div>
 
@@ -385,6 +419,10 @@ export function ProductDetailClient({ initialProduct }: { initialProduct: Produc
             </div>
           </div>
 
+          {availableStock > 0 && (
+            <DeliveryWidget productId={product.id} variantId={activeVariant?.id} quantity={quantity} />
+          )}
+
           {/* Primary CTAs */}
           {Boolean(user && token) ? (
             <>
@@ -436,7 +474,7 @@ export function ProductDetailClient({ initialProduct }: { initialProduct: Produc
           <div className="mt-6 grid grid-cols-1 gap-3 rounded-xl border border-brand-border p-4 text-xs sm:grid-cols-3">
             <div className="flex items-center gap-2 text-brand-ink">
               <Truck className="h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />
-              <span>Global Express Delivery</span>
+              <span>Fast delivery from the nearest warehouse</span>
             </div>
             <div className="flex items-center gap-2 text-brand-ink">
               <RotateCcw className="h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />

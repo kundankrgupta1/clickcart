@@ -1,7 +1,9 @@
 import {
   AnalyticsOverview,
-  AuthUser,
+  AdminAccount,
+  AdminRole,
   Category,
+  CategoryAttributeField,
   HeroBanner,
   HeroLinkType,
   LowStockAlert,
@@ -9,13 +11,14 @@ import {
   OrderStatus,
   Product,
   SalesReportRow,
+  Warehouse,
 } from './types';
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://localhost:4000';
 
 export const STOREFRONT_URL =
-  process.env.NEXT_PUBLIC_STOREFRONT_URL?.replace(/\/$/, '') || 'http://localhost:3000';
+  process.env.NEXT_PUBLIC_STOREFRONT_URL?.replace(/\/$/, '') || 'http://localhost:3003';
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -52,23 +55,91 @@ async function apiFetch<T>(
   return json.data;
 }
 
+/** Admin panel sign-in against the `admins` table (SUPER_ADMIN / ADMIN only; enforced by the API). */
 export async function adminLoginRequest(email: string, password: string) {
-  const res = await apiFetch<{ accessToken: string; user: AuthUser }>(
-    '/api/v1/auth/login',
-    {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    },
-  );
-  if (res.user.role !== 'ADMIN') {
-    throw new Error('Access denied: Seller Admin role required');
+  const res = await apiFetch<{ accessToken: string; admin: AdminAccount }>('/api/v1/admin/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  if (res.admin.role !== 'SUPER_ADMIN' && res.admin.role !== 'ADMIN') {
+    throw new Error('Access denied: admin panel requires a SUPER_ADMIN or ADMIN account');
   }
-  return res;
+  return { accessToken: res.accessToken, user: res.admin };
 }
 
 export async function fetchCategories(): Promise<Category[]> {
   return apiFetch<Category[]>('/api/v1/categories');
 }
+
+/** All categories and subcategories, inactive included, with their attribute definitions. */
+export const fetchAdminCategories = (token?: string | null) =>
+  apiFetch<Category[]>('/api/v1/admin/categories', {}, token);
+
+/** Replace the attribute definitions of a category, or of a subcategory when sub is true. */
+export const updateAttributeDefinitions = (
+  id: string,
+  attributes: CategoryAttributeField[],
+  sub: boolean,
+  token?: string | null,
+) =>
+  apiFetch<Category[]>(
+    `/api/v1/admin/categories/${sub ? 'subcategories/' : ''}${id}/attributes`,
+    { method: 'PUT', body: JSON.stringify({ attributes }) },
+    token,
+  );
+
+export interface BusinessVerticalState {
+  key: string;
+  name: string;
+  enabled: boolean;
+  category: { id: string; name: string; slug: string } | null;
+  products: number;
+  activeProducts: number;
+}
+
+export interface BusinessSettingsView {
+  onboardingCompletedAt: string | null;
+  updatedAt: string;
+  verticals: BusinessVerticalState[];
+}
+
+/** FR-BIZ-001: the business verticals and which are switched on. */
+export const fetchBusinessSettings = (token?: string | null) =>
+  apiFetch<BusinessSettingsView>('/api/v1/admin/business-settings', {}, token);
+
+/** Switch verticals on or off (at least one). Hides, never deletes, catalogue data. */
+export const updateBusinessSettings = (
+  body: { enabledVerticals: string[]; completeOnboarding?: boolean },
+  token?: string | null,
+) =>
+  apiFetch<BusinessSettingsView>(
+    '/api/v1/admin/business-settings',
+    { method: 'PUT', body: JSON.stringify(body) },
+    token,
+  );
+
+export interface VariantCombination {
+  attributes: Record<string, string>;
+  sku: string;
+  exists: boolean;
+}
+
+/** Every combination of the chosen option values, with suggested unique SKU codes. Creates nothing. */
+export const previewVariantCombinations = (
+  body: {
+    categoryId: string;
+    subcategoryId?: string;
+    productId?: string;
+    values: Record<string, string[]>;
+    skuPrefix?: string;
+  },
+  token?: string | null,
+) =>
+  apiFetch<{ combinations: VariantCombination[] }>(
+    '/api/v1/admin/products/variant-combinations',
+    { method: 'POST', body: JSON.stringify(body) },
+    token,
+  );
 
 export async function fetchAdminAnalytics(token?: string | null): Promise<AnalyticsOverview> {
   return apiFetch<AnalyticsOverview>('/api/v1/admin/analytics/overview', {}, token);
@@ -76,22 +147,6 @@ export async function fetchAdminAnalytics(token?: string | null): Promise<Analyt
 
 export async function fetchLowStockAlerts(token?: string | null): Promise<LowStockAlert[]> {
   return apiFetch<LowStockAlert[]>('/api/v1/admin/inventory/low-stock', {}, token);
-}
-
-export async function restockVariant(
-  variantId: string,
-  addedQuantity: number,
-  reason: string,
-  token?: string | null,
-) {
-  return apiFetch(
-    '/api/v1/admin/inventory/restock',
-    {
-      method: 'POST',
-      body: JSON.stringify({ variantId, addedQuantity, reason }),
-    },
-    token,
-  );
 }
 
 export async function fetchAdminProducts(token?: string | null): Promise<Product[]> {
@@ -291,3 +346,548 @@ export async function deleteAdminHeroBanner(id: string, token?: string | null) {
     token,
   );
 }
+
+// ---------------------------------------------------------------- warehouses & warehouse stock
+
+export interface WarehouseInput {
+  name: string;
+  code: string;
+  addressLine?: string;
+  city: string;
+  state: string;
+  pincode: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  priority?: number;
+  isActive?: boolean;
+  supportedCategories?: string[];
+}
+
+export interface WarehouseStockRow {
+  id: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  variantId: string;
+  sku: string;
+  attributes: Record<string, string>;
+  productId: string;
+  productTitle: string;
+  stockQty: number;
+  reservedQty: number;
+  availableQty: number;
+  shelfLocation: string | null;
+  updatedAt: string;
+}
+
+export async function fetchWarehouses(token?: string | null): Promise<Warehouse[]> {
+  return apiFetch<Warehouse[]>('/api/v1/admin/warehouses', {}, token);
+}
+
+export async function createWarehouse(payload: WarehouseInput, token?: string | null) {
+  return apiFetch<Warehouse>('/api/v1/admin/warehouses', { method: 'POST', body: JSON.stringify(payload) }, token);
+}
+
+export async function updateWarehouse(id: string, payload: Partial<WarehouseInput>, token?: string | null) {
+  return apiFetch<Warehouse>(
+    `/api/v1/admin/warehouses/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    token,
+  );
+}
+
+export async function deleteWarehouse(id: string, token?: string | null) {
+  return apiFetch<{ deleted: boolean }>(
+    `/api/v1/admin/warehouses/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+    token,
+  );
+}
+
+export async function fetchWarehouseStock(
+  query: { warehouseId?: string; q?: string; limit?: number; offset?: number },
+  token?: string | null,
+): Promise<{ total: number; items: WarehouseStockRow[] }> {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== '') params.set(k, String(v));
+  }
+  return apiFetch(`/api/v1/admin/inventory/stock?${params.toString()}`, {}, token);
+}
+
+// ---------------------------------------------------------------- warehouse staff (WMS accounts)
+
+export const WMS_URL = process.env.NEXT_PUBLIC_WMS_URL?.replace(/\/$/, '') || 'http://localhost:3004';
+
+export type WarehouseStaffRole = 'MANAGER' | 'INVENTORY' | 'PICKER' | 'PACKER' | 'DISPATCHER';
+
+export interface WarehouseStaffMember {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  role: WarehouseStaffRole;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+const staffPath = (warehouseId: string) => `/api/v1/admin/warehouses/${encodeURIComponent(warehouseId)}/staff`;
+
+export async function fetchWarehouseStaff(warehouseId: string, token?: string | null) {
+  return apiFetch<WarehouseStaffMember[]>(staffPath(warehouseId), {}, token);
+}
+
+export async function createWarehouseStaff(
+  warehouseId: string,
+  payload: { fullName: string; email: string; phone?: string; password: string; role: WarehouseStaffRole },
+  token?: string | null,
+) {
+  return apiFetch<WarehouseStaffMember>(staffPath(warehouseId), { method: 'POST', body: JSON.stringify(payload) }, token);
+}
+
+export async function updateWarehouseStaff(
+  warehouseId: string,
+  staffId: string,
+  payload: { role?: WarehouseStaffRole; isActive?: boolean; fullName?: string; phone?: string },
+  token?: string | null,
+) {
+  return apiFetch<WarehouseStaffMember>(
+    `${staffPath(warehouseId)}/${encodeURIComponent(staffId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    token,
+  );
+}
+
+export async function resetWarehouseStaffPassword(
+  warehouseId: string,
+  staffId: string,
+  password: string,
+  token?: string | null,
+) {
+  return apiFetch<{ reset: boolean }>(
+    `${staffPath(warehouseId)}/${encodeURIComponent(staffId)}/reset-password`,
+    { method: 'POST', body: JSON.stringify({ password }) },
+    token,
+  );
+}
+
+// ---------------------------------------------------------------- own profile (admins table)
+
+export interface AdminProfile {
+  id: string;
+  email: string;
+  name: string;
+  phone: string | null;
+  role: AdminRole;
+  warehouseId: string | null;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export const fetchAdminProfile = (token?: string | null) =>
+  apiFetch<AdminProfile>('/api/v1/admin/auth/me', {}, token);
+
+export const updateAdminProfile = (body: { name?: string; phone?: string | null }, token?: string | null) =>
+  apiFetch<AdminProfile>('/api/v1/admin/auth/me', { method: 'PATCH', body: JSON.stringify(body) }, token);
+
+export const changeAdminPassword = (
+  body: { currentPassword: string; newPassword: string },
+  token?: string | null,
+) => apiFetch<{ updated: true }>('/api/v1/admin/auth/change-password', { method: 'POST', body: JSON.stringify(body) }, token);
+
+// ---- Central admin accounts (SUPER_ADMIN only) ----
+
+export interface CentralAdminAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: 'SUPER_ADMIN' | 'ADMIN';
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export const fetchAdminAccounts = (token?: string | null) => apiFetch<CentralAdminAccount[]>('/api/v1/admin/admins', {}, token);
+
+export const resetAdminAccountPassword = (id: string, password: string, token?: string | null) =>
+  apiFetch<{ reset: true }>(`/api/v1/admin/admins/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }, token);
+
+// ---------- Collections and storefront pages (FR-MER-001, FR-STF-001) ----------
+
+export type CollectionMode = 'MANUAL' | 'AUTOMATIC';
+export type PublishStatus = 'DRAFT' | 'PUBLISHED';
+export type CollectionSort = 'FEATURED' | 'NEWEST' | 'BEST_SELLING' | 'PRICE_ASC' | 'PRICE_DESC' | 'RATING';
+
+export interface CollectionRule {
+  categoryIds?: string[];
+  subcategoryIds?: string[];
+  brands?: string[];
+  minPriceCents?: number;
+  maxPriceCents?: number;
+  newWithinDays?: number;
+  onlyDiscounted?: boolean;
+  attributes?: Record<string, string[]>;
+  sort?: CollectionSort;
+}
+
+export interface AdminCollection {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  imageUrl: string | null;
+  imageR2Key: string | null;
+  mode: CollectionMode;
+  verticals: string[];
+  rule: CollectionRule;
+  productLimit: number;
+  status: PublishStatus;
+  startsAt: string | null;
+  endsAt: string | null;
+  live: boolean;
+  updatedAt: string;
+  pickedCount?: number;
+  productIds?: string[];
+}
+
+export interface CollectionInput {
+  name: string;
+  slug?: string;
+  description?: string;
+  imageUrl?: string;
+  imageR2Key?: string;
+  mode: CollectionMode;
+  verticals?: string[];
+  rule?: CollectionRule;
+  productIds?: string[];
+  productLimit?: number;
+  status?: PublishStatus;
+  startsAt?: string | null;
+  endsAt?: string | null;
+}
+
+export const fetchAdminCollections = (token?: string | null) =>
+  apiFetch<AdminCollection[]>('/api/v1/admin/collections', {}, token);
+export const fetchAdminCollection = (id: string, token?: string | null) =>
+  apiFetch<AdminCollection>(`/api/v1/admin/collections/${id}`, {}, token);
+export const saveAdminCollection = (id: string | null, body: CollectionInput, token?: string | null) =>
+  apiFetch<AdminCollection>(
+    id ? `/api/v1/admin/collections/${id}` : '/api/v1/admin/collections',
+    { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) },
+    token,
+  );
+export const deleteAdminCollection = (id: string, token?: string | null) =>
+  apiFetch<{ deleted: boolean }>(`/api/v1/admin/collections/${id}`, { method: 'DELETE' }, token);
+/** The products these (unsaved) settings would show now. */
+export const previewCollectionProducts = (
+  body: Pick<CollectionInput, 'mode' | 'rule' | 'productIds' | 'verticals' | 'productLimit'>,
+  token?: string | null,
+) =>
+  apiFetch<{ products: Product[]; count: number }>(
+    '/api/v1/admin/collections/preview',
+    { method: 'POST', body: JSON.stringify(body) },
+    token,
+  );
+export const collectionPreviewLink = (id: string, token?: string | null) =>
+  apiFetch<{ path: string; expiresAt: string }>(`/api/v1/admin/collections/${id}/preview-link`, { method: 'POST' }, token);
+
+export type SectionLayout =
+  | 'HERO_SLIDER'
+  | 'FULL_BANNER'
+  | 'PROMO_CARDS_2'
+  | 'PROMO_CARDS_3'
+  | 'CATEGORY_TILES'
+  | 'COLLECTION_CARDS'
+  | 'PRODUCT_GRID'
+  | 'PRODUCT_CAROUSEL'
+  | 'BRAND_SPOTLIGHT'
+  | 'CAMPAIGN_SHOWCASE';
+
+export type LinkTarget =
+  | { type: 'CATEGORY'; slug: string }
+  | { type: 'SUBCATEGORY'; categorySlug: string; slug: string }
+  | { type: 'BRAND'; brand: string }
+  | { type: 'COLLECTION'; slug: string }
+  | { type: 'LISTING'; category?: string; subcategory?: string; brand?: string; maxPrice?: number }
+  | { type: 'PRODUCT'; slug: string }
+  | { type: 'CAMPAIGN'; slug: string }
+  | { type: 'VERTICAL'; key: string };
+
+export interface BannerItem {
+  imageUrl: string;
+  imageR2Key?: string;
+  title?: string;
+  subtitle?: string;
+  badge?: string;
+  link?: LinkTarget;
+}
+
+export interface SectionConfig {
+  items?: BannerItem[];
+  useHeroBanners?: boolean;
+  collectionId?: string;
+  productIds?: string[];
+  limit?: number;
+  categoryIds?: string[];
+  subcategoryIds?: string[];
+  collectionIds?: string[];
+  brand?: string;
+  imageUrl?: string;
+  imageR2Key?: string;
+  campaignIds?: string[];
+}
+
+export type SectionState = 'SHOWING' | 'OFF' | 'SCHEDULED' | 'ENDED' | 'NO_CONTENT';
+
+export interface AdminSection {
+  id: string;
+  layout: SectionLayout;
+  title: string | null;
+  subtitle: string | null;
+  config: SectionConfig;
+  sortOrder: number;
+  isActive: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+  isSponsored: boolean;
+  sponsorName: string | null;
+  state: SectionState;
+}
+
+export interface SectionInput {
+  layout: SectionLayout;
+  title?: string;
+  subtitle?: string;
+  config?: SectionConfig;
+  isActive?: boolean;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  isSponsored?: boolean;
+  sponsorName?: string;
+}
+
+export type StorefrontPageKind = 'HOME' | 'VERTICAL' | 'CAMPAIGN';
+
+export interface AdminStorefrontPage {
+  id: string;
+  slug: string;
+  kind: StorefrontPageKind;
+  vertical: string | null;
+  title: string;
+  summary: string | null;
+  imageUrl: string | null;
+  imageR2Key: string | null;
+  status: PublishStatus;
+  startsAt: string | null;
+  endsAt: string | null;
+  live: boolean;
+  path: string;
+  sectionCount?: number;
+  sections?: AdminSection[];
+}
+
+export interface PageInput {
+  title: string;
+  slug?: string;
+  summary?: string;
+  imageUrl?: string;
+  imageR2Key?: string;
+  status?: PublishStatus;
+  startsAt?: string | null;
+  endsAt?: string | null;
+}
+
+export interface StorefrontOptions {
+  brands: string[];
+  collections: Array<{ id: string; name: string; slug: string; status: PublishStatus; live: boolean }>;
+  campaigns: Array<{ id: string; title: string; slug: string; status: PublishStatus; live: boolean }>;
+  verticals: Array<{ key: string; name: string }>;
+}
+
+export const fetchStorefrontOptions = (token?: string | null) =>
+  apiFetch<StorefrontOptions>('/api/v1/admin/storefront/options', {}, token);
+export const fetchStorefrontPages = (token?: string | null) =>
+  apiFetch<AdminStorefrontPage[]>('/api/v1/admin/storefront/pages', {}, token);
+export const fetchStorefrontPage = (id: string, token?: string | null) =>
+  apiFetch<AdminStorefrontPage>(`/api/v1/admin/storefront/pages/${id}`, {}, token);
+export const createCampaignPage = (body: PageInput, token?: string | null) =>
+  apiFetch<AdminStorefrontPage>('/api/v1/admin/storefront/pages', { method: 'POST', body: JSON.stringify(body) }, token);
+export const updateStorefrontPage = (id: string, body: PageInput, token?: string | null) =>
+  apiFetch<AdminStorefrontPage>(`/api/v1/admin/storefront/pages/${id}`, { method: 'PUT', body: JSON.stringify(body) }, token);
+export const deleteCampaignPage = (id: string, token?: string | null) =>
+  apiFetch<{ deleted: boolean }>(`/api/v1/admin/storefront/pages/${id}`, { method: 'DELETE' }, token);
+export const pagePreviewLink = (id: string, token?: string | null) =>
+  apiFetch<{ path: string; expiresAt: string }>(`/api/v1/admin/storefront/pages/${id}/preview-link`, { method: 'POST' }, token);
+export const addStorefrontSection = (pageId: string, body: SectionInput, token?: string | null) =>
+  apiFetch<AdminStorefrontPage>(`/api/v1/admin/storefront/pages/${pageId}/sections`, { method: 'POST', body: JSON.stringify(body) }, token);
+export const updateStorefrontSection = (id: string, body: SectionInput, token?: string | null) =>
+  apiFetch<AdminStorefrontPage>(`/api/v1/admin/storefront/sections/${id}`, { method: 'PUT', body: JSON.stringify(body) }, token);
+export const deleteStorefrontSection = (id: string, token?: string | null) =>
+  apiFetch<AdminStorefrontPage>(`/api/v1/admin/storefront/sections/${id}`, { method: 'DELETE' }, token);
+export const reorderStorefrontSections = (pageId: string, sectionIds: string[], token?: string | null) =>
+  apiFetch<AdminStorefrontPage>(
+    `/api/v1/admin/storefront/pages/${pageId}/sections/order`,
+    { method: 'PUT', body: JSON.stringify({ sectionIds }) },
+    token,
+  );
+
+// ---------------------------------------------------------------- GST and tax (FR-TAX-001)
+
+export type TaxClassification = 'TAXABLE' | 'NIL_RATED' | 'EXEMPT' | 'NON_GST';
+export type TaxThresholdBasis = 'UNIT_SELLING_PRICE' | 'UNIT_TAXABLE_VALUE';
+export type TaxRuleStatus = 'DRAFT' | 'VERIFIED' | 'RETIRED';
+export type GstRegistrationType = 'REGULAR' | 'COMPOSITION' | 'CASUAL_TAXABLE' | 'SEZ';
+export type GstRegistrationStatus = 'ACTIVE' | 'SUSPENDED' | 'CANCELLED';
+
+export interface GstState {
+  code: string;
+  name: string;
+}
+
+export interface GstRegistrationInput {
+  gstin?: string;
+  legalName: string;
+  tradeName?: string | null;
+  registeredAddress: string;
+  registrationType: GstRegistrationType;
+  status: GstRegistrationStatus;
+}
+
+export interface GstRegistrationView extends Required<Omit<GstRegistrationInput, 'tradeName'>> {
+  id: string;
+  tradeName: string | null;
+  pan: string;
+  stateCode: string;
+  stateName: string | null;
+  warehouses: Array<{ id: string; name: string; code: string }>;
+}
+
+export interface HsnView {
+  code: string;
+  description: string;
+  isActive: boolean;
+  classification: TaxClassification;
+  productCount: number;
+  verifiedRuleCount: number;
+}
+
+export interface TaxRuleInput {
+  hsnCode: string;
+  classification: TaxClassification;
+  rateBps: number;
+  cessBps: number;
+  minValueExclusiveCents: number | null;
+  maxValueInclusiveCents: number | null;
+  thresholdBasis: TaxThresholdBasis;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  notificationRef: string | null;
+  priority: number;
+  notes: string | null;
+}
+
+export interface TaxRuleView extends TaxRuleInput {
+  id: string;
+  status: TaxRuleStatus;
+  verifiedByName: string | null;
+  verifiedAt: string | null;
+  inForceToday: boolean;
+  createdAt: string;
+}
+
+export interface TaxRuleAuditEntry {
+  id: string;
+  action: string;
+  snapshot: Record<string, unknown>;
+  adminId: string | null;
+  createdAt: string;
+}
+
+export interface TaxCoverage {
+  date: string;
+  activeProducts: number;
+  withoutHsn: number;
+  inactiveHsn: number;
+  withoutVerifiedRule: number;
+  warehousesWithoutRegistration: number;
+  activeWarehouses: number;
+  registrations: number;
+  ready: boolean;
+  products: Array<{ id: string; title: string; brand: string; hsnCode: string | null; categoryName: string; reason: 'NO_HSN' | 'NO_VERIFIED_RULE' }>;
+  warehouses: Array<{ id: string; name: string; code: string; state: string; stateCode: string | null; gstRegistrationId: string | null }>;
+}
+
+const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
+
+export const fetchGstStates = () => apiFetch<GstState[]>('/api/v1/tax/states');
+export const fetchTaxCoverage = (token?: string | null) => apiFetch<TaxCoverage>('/api/v1/admin/tax/coverage', {}, token);
+export const fetchGstRegistrations = (token?: string | null) => apiFetch<GstRegistrationView[]>('/api/v1/admin/tax/registrations', {}, token);
+export const createGstRegistration = (body: GstRegistrationInput, token?: string | null) =>
+  apiFetch<GstRegistrationView>('/api/v1/admin/tax/registrations', json('POST', body), token);
+export const updateGstRegistration = (id: string, body: GstRegistrationInput, token?: string | null) =>
+  apiFetch<GstRegistrationView>(`/api/v1/admin/tax/registrations/${id}`, json('PUT', body), token);
+export const setWarehouseGstRegistration = (warehouseId: string, gstRegistrationId: string | null, token?: string | null) =>
+  apiFetch<{ id: string; gstRegistrationId: string | null }>(`/api/v1/admin/warehouses/${warehouseId}/gst-registration`, json('PUT', { gstRegistrationId }), token);
+export const fetchHsnCodes = (token?: string | null) => apiFetch<HsnView[]>('/api/v1/admin/tax/hsn', {}, token);
+export const createHsnCode = (body: { code: string; description: string; classification: TaxClassification; isActive: boolean }, token?: string | null) =>
+  apiFetch<HsnView>('/api/v1/admin/tax/hsn', json('POST', body), token);
+export const updateHsnCode = (code: string, body: { description: string; classification: TaxClassification; isActive: boolean }, token?: string | null) =>
+  apiFetch<HsnView>(`/api/v1/admin/tax/hsn/${code}`, json('PUT', body), token);
+export const fetchTaxRules = (token?: string | null) => apiFetch<TaxRuleView[]>('/api/v1/admin/tax/rules', {}, token);
+export const createTaxRule = (body: TaxRuleInput, token?: string | null) => apiFetch<TaxRuleView>('/api/v1/admin/tax/rules', json('POST', body), token);
+export const updateTaxRule = (id: string, body: TaxRuleInput, token?: string | null) =>
+  apiFetch<TaxRuleView>(`/api/v1/admin/tax/rules/${id}`, json('PUT', body), token);
+export const verifyTaxRule = (id: string, body: { verifiedByName: string; notificationRef: string; confirmChecked: boolean }, token?: string | null) =>
+  apiFetch<TaxRuleView>(`/api/v1/admin/tax/rules/${id}/verify`, json('POST', body), token);
+export const endTaxRule = (id: string, effectiveTo: string, token?: string | null) =>
+  apiFetch<TaxRuleView>(`/api/v1/admin/tax/rules/${id}/end`, json('POST', { effectiveTo }), token);
+export const retireTaxRule = (id: string, token?: string | null) => apiFetch<TaxRuleView>(`/api/v1/admin/tax/rules/${id}/retire`, { method: 'POST' }, token);
+export const fetchTaxRuleAudit = (id: string, token?: string | null) => apiFetch<TaxRuleAuditEntry[]>(`/api/v1/admin/tax/rules/${id}/audit`, {}, token);
+
+// ---------------------------------------------------------------- promotions (master §11)
+
+export type PromotionKind = 'AUTOMATIC' | 'COUPON';
+export type PromotionBenefit = 'PERCENT' | 'FIXED' | 'FREE_SHIPPING';
+export type PromotionScope = 'ALL' | 'PRODUCTS' | 'CATEGORIES' | 'BRANDS';
+export type PromotionStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED';
+
+export interface PromotionInput {
+  name: string;
+  label: string;
+  kind: PromotionKind;
+  code: string | null;
+  benefit: PromotionBenefit;
+  percentBps: number | null;
+  amountCents: number | null;
+  maxDiscountCents: number | null;
+  minOrderCents: number | null;
+  appliesTo: PromotionScope;
+  productIds: string[];
+  categoryIds: string[];
+  brands: string[];
+  startsAt: string | null;
+  endsAt: string | null;
+  usageLimit: number | null;
+  perCustomerLimit: number | null;
+  combinableWithAutomatic: boolean;
+  priority: number;
+  status: PromotionStatus;
+}
+
+export interface PromotionView extends PromotionInput {
+  id: string;
+  state: 'DRAFT' | 'PAUSED' | 'SCHEDULED' | 'ENDED' | 'LIVE';
+  uses?: number;
+  discountGivenCents?: number;
+  createdAt: string;
+}
+
+export const fetchPromotions = (token?: string | null) => apiFetch<PromotionView[]>('/api/v1/admin/promotions', {}, token);
+export const fetchPromotion = (id: string, token?: string | null) => apiFetch<PromotionView>(`/api/v1/admin/promotions/${id}`, {}, token);
+export const createPromotion = (body: PromotionInput, token?: string | null) => apiFetch<PromotionView>('/api/v1/admin/promotions', json('POST', body), token);
+export const updatePromotion = (id: string, body: PromotionInput, token?: string | null) =>
+  apiFetch<PromotionView>(`/api/v1/admin/promotions/${id}`, json('PUT', body), token);
+export const deletePromotion = (id: string, token?: string | null) => apiFetch<{ deleted: boolean }>(`/api/v1/admin/promotions/${id}`, { method: 'DELETE' }, token);
+

@@ -14,8 +14,20 @@ export interface PaymentIntentResult {
   mode: 'live' | 'sandbox';
 }
 
+/**
+ * live: real keys configured.
+ * sandbox: no keys, and simulated payments explicitly allowed (PAYMENTS_SANDBOX=true, never in production).
+ * unavailable: neither; checkout must refuse before reserving stock.
+ */
+export type PaymentGatewayMode = 'live' | 'sandbox' | 'unavailable';
+
 export interface PaymentGateway {
   readonly provider: PaymentProvider;
+  readonly mode: PaymentGatewayMode;
   createPaymentIntent(input: CreatePaymentIntentInput): Promise<PaymentIntentResult>;
-  verifyPayment(payload: Record<string, string>): Promise<boolean>;
+  /**
+   * True only when the payload proves payment of THIS order: the signature must be valid and
+   * the gateway order id inside it must equal `expectedReference` (the order's paymentReference).
+   */
+  verifyPayment(payload: Record<string, string>, expectedReference: string): Promise<boolean>;
 }

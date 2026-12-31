@@ -1,15 +1,5 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Patch,
-  Post,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ProductsService } from './products.service';
 import {
   CreateProductDto,
@@ -17,11 +7,10 @@ import {
   CreateReviewDto,
   ProductQueryDto,
   UpdateProductDto,
+  VariantCombinationsDto,
 } from './dto/product.dto';
-import { JwtAuthGuard, OptionalJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../../common/guards/roles.guard';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { UserRole } from '../../database/entities/enums';
+import { OptionalJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CentralAdminOnly } from '../../common/decorators/roles.decorator';
 import { AuthUserPayload, CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('Products')
@@ -39,6 +28,12 @@ export class ProductsController {
   @ApiOperation({ summary: 'Instant search autocomplete suggestions' })
   suggestions(@Query('q') q = '') {
     return this.productsService.suggestions(q);
+  }
+
+  @Get('products/filters')
+  @ApiOperation({ summary: 'Attribute filters for a category or subcategory listing (only values that products have)' })
+  filters(@Query('category') category?: string, @Query('subcategory') subcategory?: string) {
+    return this.productsService.listingFilters(category, subcategory);
   }
 
   @Get('products/:slug')
@@ -65,49 +60,42 @@ export class ProductsController {
   }
 
   @Get('admin/products')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiBearerAuth()
+  @CentralAdminOnly()
   @ApiOperation({ summary: 'Admin: list all products across statuses' })
   findAllAdmin() {
     return this.productsService.findAllAdmin();
   }
 
   @Get('admin/products/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiBearerAuth()
+  @CentralAdminOnly()
   @ApiOperation({ summary: 'Admin: get product by ID for editing' })
   findByIdAdmin(@Param('id') id: string) {
     return this.productsService.findByIdAdmin(id);
   }
 
+  @Post('admin/products/variant-combinations')
+  @CentralAdminOnly()
+  @ApiOperation({ summary: 'Admin: preview SKU combinations for chosen option values (saves nothing)' })
+  previewCombinations(@Body() dto: VariantCombinationsDto) {
+    return this.productsService.previewCombinations(dto);
+  }
+
   @Post('admin/products')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiBearerAuth()
+  @CentralAdminOnly()
   @ApiOperation({ summary: 'Admin: create product with dynamic specs and bulk SKUs' })
-  create(@Body() dto: CreateProductDto, @CurrentUser() user: AuthUserPayload) {
-    return this.productsService.create(dto, user.sub);
+  create(@Body() dto: CreateProductDto) {
+    return this.productsService.create(dto);
   }
 
   @Patch('admin/products/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Admin: update product and bulk variant inventory' })
-  update(
-    @Param('id') id: string,
-    @Body() dto: UpdateProductDto,
-    @CurrentUser() user: AuthUserPayload,
-  ) {
-    return this.productsService.update(id, dto, user.sub);
+  @CentralAdminOnly()
+  @ApiOperation({ summary: 'Admin: update product and SKUs (stock is managed in the WMS)' })
+  update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
+    return this.productsService.update(id, dto);
   }
 
   @Delete('admin/products/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN)
-  @ApiBearerAuth()
+  @CentralAdminOnly()
   @ApiOperation({ summary: 'Admin: delete a product and its variants/images' })
   remove(@Param('id') id: string) {
     return this.productsService.remove(id);

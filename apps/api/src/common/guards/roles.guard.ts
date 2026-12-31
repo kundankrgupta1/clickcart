@@ -1,27 +1,24 @@
-import {
-  Injectable,
-  CanActivate,
-  ExecutionContext,
-  ForbiddenException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from '../decorators/roles.decorator';
-import { UserRole } from '../../database/entities/enums';
+import { AdminRole } from '../../database/entities/enums';
+import { AuthAdminPayload } from '../decorators/current-user.decorator';
 
+/** Use after AdminJwtAuthGuard: the caller's admin role must be one of @Roles(...). */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const requiredRoles = this.reflector.getAllAndOverride<UserRole[]>(ROLES_KEY, [
+    const requiredRoles = this.reflector.getAllAndOverride<AdminRole[]>(ROLES_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!requiredRoles || requiredRoles.length === 0) {
-      return true;
+    const user = context.switchToHttp().getRequest().user as AuthAdminPayload | undefined;
+    if (!user || user.accountType !== 'admin') {
+      throw new ForbiddenException('Insufficient permissions for this resource');
     }
-    const { user } = context.switchToHttp().getRequest();
-    if (!user || !requiredRoles.includes(user.role)) {
+    if (requiredRoles?.length && !requiredRoles.includes(user.role)) {
       throw new ForbiddenException('Insufficient permissions for this resource');
     }
     return true;

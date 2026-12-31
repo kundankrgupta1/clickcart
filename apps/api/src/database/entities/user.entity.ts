@@ -6,9 +6,9 @@ import {
   UpdateDateColumn,
   OneToMany,
 } from 'typeorm';
-import { UserRole } from './enums';
 import { UserAddress } from './user-address.entity';
 
+/** Storefront customer accounts only. Staff and admins live in `admins`. */
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -25,9 +25,6 @@ export class User {
 
   @Column({ type: 'varchar', length: 40, nullable: true })
   phone: string | null;
-
-  @Column({ type: 'enum', enum: UserRole, default: UserRole.CUSTOMER })
-  role: UserRole;
 
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;

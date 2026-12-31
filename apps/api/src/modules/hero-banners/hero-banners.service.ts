@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { HeroBanner, HeroLinkType, Product } from '../../database/entities';
+import { Category, HeroBanner, HeroLinkType, Product, ProductStatus } from '../../database/entities';
+import { BusinessSettingsService } from '../business/business-settings.service';
 import { CreateHeroBannerDto, UpdateHeroBannerDto } from './dto/hero-banner.dto';
 
 @Injectable()
@@ -11,6 +12,7 @@ export class HeroBannersService {
     private readonly bannersRepo: Repository<HeroBanner>,
     @InjectRepository(Product)
     private readonly productsRepo: Repository<Product>,
+    private readonly business: BusinessSettingsService,
   ) {}
 
   async findPublicActive() {
@@ -18,7 +20,19 @@ export class HeroBannersService {
       where: { isActive: true },
       order: { sortOrder: 'ASC', createdAt: 'DESC' },
     });
-    return Promise.all(banners.map((b) => this.enrichBanner(b)));
+    // FR-BIZ-001: no homepage banner leads into a switched-off vertical (banners are kept for admins).
+    const visible = new Set(await this.business.enabledCategoryIds());
+    const visibleSlugs = new Set(
+      (await this.productsRepo.manager.find(Category, { select: { id: true, slug: true } }))
+        .filter((c) => visible.has(c.id))
+        .map((c) => c.slug),
+    );
+    const enriched = await Promise.all(banners.map((b) => this.enrichBanner(b, visible)));
+    return enriched.filter((b) => {
+      if (b.linkType === HeroLinkType.CATEGORY) return !b.targetCategorySlug || visibleSlugs.has(b.targetCategorySlug);
+      if (b.linkType === HeroLinkType.PRODUCTS) return b.linkedProducts.length > 0;
+      return true;
+    });
   }
 
   async findAllAdmin() {
@@ -100,7 +114,8 @@ export class HeroBannersService {
     }
   }
 
-  private async enrichBanner(banner: HeroBanner) {
+  /** visibleCategoryIds: when given (storefront), only products in those categories are linked. */
+  private async enrichBanner(banner: HeroBanner, visibleCategoryIds?: Set<string>) {
     let targetUrl = '/products';
     let linkedProducts: Array<{ id: string; title: string; slug: string; brand: string; basePriceCents: number }> = [];
 
@@ -111,13 +126,16 @@ export class HeroBannersService {
     } else if (banner.linkType === HeroLinkType.PRODUCTS && banner.targetProductIds?.length) {
       const prods = await this.productsRepo.find({
         where: { id: In(banner.targetProductIds) },
-        select: ['id', 'title', 'slug', 'brand', 'basePriceCents'],
+        select: ['id', 'title', 'slug', 'brand', 'basePriceCents', 'categoryId', 'status'],
       });
-      linkedProducts = prods;
-      if (prods.length === 1) {
-        targetUrl = `/products/${prods[0].slug}`;
-      } else if (prods.length > 1) {
-        targetUrl = `/products?ids=${encodeURIComponent(prods.map((p) => p.id).join(','))}`;
+      const shown = visibleCategoryIds
+        ? prods.filter((p) => visibleCategoryIds.has(p.categoryId) && p.status === ProductStatus.ACTIVE)
+        : prods;
+      linkedProducts = shown.map(({ id, title, slug, brand, basePriceCents }) => ({ id, title, slug, brand, basePriceCents }));
+      if (linkedProducts.length === 1) {
+        targetUrl = `/products/${linkedProducts[0].slug}`;
+      } else if (linkedProducts.length > 1) {
+        targetUrl = `/products?ids=${encodeURIComponent(linkedProducts.map((p) => p.id).join(','))}`;
       }
     }
 

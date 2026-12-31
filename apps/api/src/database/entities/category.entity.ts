@@ -5,6 +5,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
+  Index,
 } from 'typeorm';
 import { CategoryAttributeField } from './enums';
 import { Product } from './product.entity';
@@ -32,6 +33,14 @@ export class Category {
 
   @Column({ name: 'attribute_schema', type: 'jsonb', default: () => "'[]'::jsonb" })
   attributeSchema: CategoryAttributeField[];
+
+  /**
+   * FR-BIZ-001: the business vertical this root category represents (see VERTICALS), or null for
+   * a category outside the five verticals (such as the retired Toys, Shoes and Bags).
+   */
+  @Index('uq_categories_vertical', { unique: true, where: '"vertical" IS NOT NULL' })
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  vertical: string | null;
 
   @Column({ name: 'display_order', type: 'int', default: 0 })
   displayOrder: number;

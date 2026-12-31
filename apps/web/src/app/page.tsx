@@ -1,12 +1,21 @@
 import React from 'react';
 import Link from 'next/link';
-import { fetchHeroBanners, fetchProducts } from '@/lib/api-client';
+import { fetchHeroBanners, fetchProducts, fetchStorefrontPage } from '@/lib/api-client';
+import { LandingPageView } from '@/components/storefront/LandingPage';
 import { ProductCard } from '@/components/storefront/ProductCard';
 import { HeroSlider } from '@/components/storefront/HeroSlider';
 
 export const dynamic = 'force-dynamic';
 
-export default async function HomePage() {
+/**
+ * FR-STF-001: once an admin publishes the homepage in Storefront Pages, it is built from its
+ * sections. Until then (or if it cannot be loaded) this is the original homepage.
+ */
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ preview?: string }> }) {
+    const { preview } = await searchParams;
+    const configured = await fetchStorefrontPage('home', preview);
+    if (configured.status === 'found') return <LandingPageView data={configured.data} intro={false} />;
+
     const [banners, { items: products, total }] = await Promise.all([
         fetchHeroBanners(),
         fetchProducts({ sort: 'featured', limit: 12 }),

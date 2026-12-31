@@ -17,6 +17,9 @@ describe('ProductsService dynamic category & subcategory specification validatio
     ),
   } as any;
   const mockRepo = { findOne: jest.fn(), createQueryBuilder: jest.fn() } as any;
+  // Every vertical switched on (FR-BIZ-001 is tested in business-settings.spec.ts).
+  const enabledVerticals = { assertCategoryManageable: jest.fn().mockResolvedValue(undefined) } as any;
+
 
   it('rejects Books product missing required ISBN / Author / Pages', async () => {
     const categoriesRepo = {
@@ -30,6 +33,7 @@ describe('ProductsService dynamic category & subcategory specification validatio
       subcategoriesRepo,
       mockRepo,
       mockRepo,
+      enabledVerticals,
     );
 
     await expect(
@@ -64,6 +68,7 @@ describe('ProductsService dynamic category & subcategory specification validatio
       subcategoriesRepo,
       mockRepo,
       mockRepo,
+      enabledVerticals,
     );
 
     await expect(

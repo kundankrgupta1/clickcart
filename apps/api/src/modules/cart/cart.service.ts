@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Cart, CartItem, ProductVariant } from '../../database/entities';
+import { Cart, CartItem, ProductStatus, ProductVariant } from '../../database/entities';
+import { BusinessSettingsService } from '../business/business-settings.service';
 import { UpsertCartItemDto } from './dto/cart.dto';
 
 @Injectable()
@@ -13,6 +14,7 @@ export class CartService {
     private readonly cartItemsRepo: Repository<CartItem>,
     @InjectRepository(ProductVariant)
     private readonly variantsRepo: Repository<ProductVariant>,
+    private readonly business: BusinessSettingsService,
   ) {}
 
   async getOrCreateCart(userId?: string, guestToken?: string): Promise<Cart> {
@@ -36,12 +38,21 @@ export class CartService {
       cart.items = [];
     }
 
+    // FR-BIZ-001: items of a switched-off vertical are hidden, not deleted; they come back if it is
+    // switched on again. Checkout refuses them as well (OrdersService).
+    const visible = new Set(await this.business.enabledCategoryIds());
+    cart.items = (cart.items ?? []).filter((i) => visible.has(i.variant?.product?.categoryId));
     return cart;
   }
 
   async addOrUpdateItem(dto: UpsertCartItemDto, userId?: string) {
-    const variant = await this.variantsRepo.findOne({ where: { id: dto.variantId } });
-    if (!variant || !variant.isActive) {
+    const variant = await this.variantsRepo.findOne({ where: { id: dto.variantId }, relations: ['product'] });
+    if (
+      !variant ||
+      !variant.isActive ||
+      variant.product?.status !== ProductStatus.ACTIVE ||
+      !(await this.business.isCategoryEnabled(variant.product.categoryId))
+    ) {
       throw new NotFoundException('Product variant not found');
     }
     const available = variant.stockQuantity - variant.reservedQuantity;

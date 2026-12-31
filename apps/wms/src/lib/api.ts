@@ -1,0 +1,150 @@
+import type {
+  AdjustmentReason,
+  LoginAdmin,
+  Paged,
+  PicklistLine,
+  ShipmentDetail,
+  ShipmentListItem,
+  StaffMember,
+  StaffProfile,
+  StaffRole,
+  StockLog,
+  StockRow,
+  WmsDashboard,
+  WmsMe,
+} from './types';
+
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://localhost:4000';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+interface Envelope<T> {
+  success: boolean;
+  data: T;
+  message?: string | string[];
+}
+
+async function call<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: 'no-store' });
+  } catch {
+    throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
+  }
+  const json = (await res.json().catch(() => ({}))) as Envelope<T>;
+  if (!res.ok) {
+    const msg = Array.isArray(json.message) ? json.message.join(', ') : json.message || `Request failed (${res.status})`;
+    throw new ApiError(msg, res.status);
+  }
+  return json.data;
+}
+
+const qs = (params: Record<string, string | number | undefined | null>) => {
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') s.set(k, String(v));
+  const out = s.toString();
+  return out ? `?${out}` : '';
+};
+
+const post = (body?: unknown): RequestInit => ({ method: 'POST', body: body ? JSON.stringify(body) : undefined });
+const patch = (body: unknown): RequestInit => ({ method: 'PATCH', body: JSON.stringify(body) });
+
+// ---------------------------------------------------------------- auth
+
+export async function login(email: string, password: string) {
+  // Staff accounts live in `admins`; the API only admits warehouse roles here.
+  const res = await call<{ accessToken: string; admin: LoginAdmin }>('/api/v1/wms/auth/login', null, post({ email, password }));
+  const me = await fetchMe(res.accessToken);
+  return { token: res.accessToken, me };
+}
+
+export const fetchMe = (token: string) => call<WmsMe>('/api/v1/wms/me', token);
+
+// Own profile (admins table).
+export const fetchProfile = (token: string) => call<StaffProfile>('/api/v1/wms/auth/me', token);
+export const updateProfile = (token: string, body: { name?: string; phone?: string | null }) =>
+  call<StaffProfile>('/api/v1/wms/auth/me', token, patch(body));
+export const changePassword = (token: string, body: { currentPassword: string; newPassword: string }) =>
+  call<{ updated: true }>('/api/v1/wms/auth/change-password', token, post(body));
+export const fetchDashboard = (token: string) => call<WmsDashboard>('/api/v1/wms/dashboard', token);
+
+// ---------------------------------------------------------------- outbound
+
+export const fetchShipments = (
+  token: string,
+  params: { status?: string; q?: string; dispatchedOn?: string; limit?: number; offset?: number },
+) => call<Paged<ShipmentListItem>>(`/api/v1/wms/shipments${qs(params)}`, token);
+
+export const fetchShipment = (token: string, id: string) => call<ShipmentDetail>(`/api/v1/wms/shipments/${id}`, token);
+export const fetchPicklist = (token: string) => call<PicklistLine[]>('/api/v1/wms/picklist', token);
+
+export const startPicking = (token: string, id: string) =>
+  call<ShipmentDetail>(`/api/v1/wms/shipments/${id}/start-picking`, token, post());
+export const markPicked = (token: string, id: string) =>
+  call<ShipmentDetail>(`/api/v1/wms/shipments/${id}/picked`, token, post());
+export const packShipment = (token: string, id: string, body: { packageWeightGrams: number; boxSize?: string }) =>
+  call<ShipmentDetail>(`/api/v1/wms/shipments/${id}/pack`, token, post(body));
+export const dispatchShipment = (
+  token: string,
+  id: string,
+  body: { courierName: string; awbNumber: string; trackingUrl?: string },
+) => call<ShipmentDetail>(`/api/v1/wms/shipments/${id}/dispatch`, token, post(body));
+
+// ---------------------------------------------------------------- inventory
+
+export const fetchStock = (
+  token: string,
+  params: { q?: string; filter?: 'all' | 'low' | 'out'; limit?: number; offset?: number },
+) => call<Paged<StockRow>>(`/api/v1/wms/inventory${qs(params)}`, token);
+
+export const searchCatalog = (token: string, q: string) =>
+  call<StockRow[]>(`/api/v1/wms/inventory/catalog${qs({ q })}`, token);
+
+export const fetchStockLogs = (token: string, params: { variantId?: string; limit?: number; offset?: number }) =>
+  call<Paged<StockLog>>(`/api/v1/wms/inventory/logs${qs(params)}`, token);
+
+export const receiveStock = (
+  token: string,
+  body: { variantId: string; quantity: number; shelfLocation?: string; reference?: string },
+) => call<StockRow>('/api/v1/wms/inventory/receive', token, post(body));
+
+export const adjustStock = (
+  token: string,
+  body: { variantId: string; delta: number; reasonCode: AdjustmentReason; note?: string },
+) => call<StockRow>('/api/v1/wms/inventory/adjust', token, post(body));
+
+export const countStock = (token: string, body: { variantId: string; countedQty: number; note?: string }) =>
+  call<StockRow>('/api/v1/wms/inventory/count', token, post(body));
+
+export const updateStockRow = (
+  token: string,
+  variantId: string,
+  body: { shelfLocation?: string; reorderLevel?: number },
+) => call<StockRow>(`/api/v1/wms/inventory/${variantId}`, token, patch(body));
+
+// ---------------------------------------------------------------- staff
+
+export const fetchStaff = (token: string) => call<StaffMember[]>('/api/v1/wms/staff', token);
+
+export const createStaff = (
+  token: string,
+  body: { fullName: string; email: string; phone?: string; password: string; role: StaffRole },
+) => call<StaffMember>('/api/v1/wms/staff', token, post(body));
+
+export const updateStaff = (
+  token: string,
+  id: string,
+  body: { fullName?: string; phone?: string; role?: StaffRole; isActive?: boolean },
+) => call<StaffMember>(`/api/v1/wms/staff/${id}`, token, patch(body));
+
+export const resetStaffPassword = (token: string, id: string, password: string) =>
+  call<{ reset: boolean }>(`/api/v1/wms/staff/${id}/reset-password`, token, post({ password }));

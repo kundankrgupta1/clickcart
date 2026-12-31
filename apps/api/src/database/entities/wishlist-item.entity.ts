@@ -7,6 +7,7 @@ import {
   JoinColumn,
   Unique,
 } from 'typeorm';
+import { User } from './user.entity';
 import { Product } from './product.entity';
 
 @Entity('wishlist_items')
@@ -18,6 +19,10 @@ export class WishlistItem {
 
   @Column({ name: 'user_id', type: 'uuid', nullable: true })
   userId: string | null;
+
+  @ManyToOne(() => User, { onDelete: 'CASCADE', nullable: true, createForeignKeyConstraints: true })
+  @JoinColumn({ name: 'user_id', foreignKeyConstraintName: 'fk_wishlist_items_user' })
+  user: User | null;
 
   @Column({ name: 'guest_token', type: 'varchar', length: 128, nullable: true })
   guestToken: string | null;

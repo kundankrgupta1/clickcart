@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { LogLevel } from 'typeorm';
 import * as entities from '../database/entities';
+import { MIGRATION_OPTIONS } from '../database/db-options';
 
 export const buildTypeOrmConfig = (config: ConfigService): TypeOrmModuleOptions => {
   const url = config.get<string>('DATABASE_URL');
@@ -26,7 +27,10 @@ export const buildTypeOrmConfig = (config: ConfigService): TypeOrmModuleOptions 
   const base = {
     type: 'postgres' as const,
     entities: Object.values(entities).filter((e) => typeof e === 'function'),
-    synchronize: config.get<string>('DB_SYNC', 'true') === 'true',
+    // Schema changes go through migrations only (npm run migration:run); never synchronize.
+    // DB_SYNC is no longer read. Pending migrations make /health/ready fail, and block start-up in production.
+    ...MIGRATION_OPTIONS,
+    migrationsRun: false,
     logging:
       config.get<string>('NODE_ENV') === 'development'
         ? (['error', 'warn'] as LogLevel[])

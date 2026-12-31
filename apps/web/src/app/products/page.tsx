@@ -1,13 +1,59 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Filter, SlidersHorizontal, X } from 'lucide-react';
-import { fetchCategories, fetchProducts } from '@/lib/api-client';
-import { Category, Product } from '@/lib/types';
+import { fetchCategories, fetchListingFilters, fetchProducts } from '@/lib/api-client';
+import { Category, FilterFacet, Product } from '@/lib/types';
 import { ProductCard } from '@/components/storefront/ProductCard';
 import { Skeleton } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/button';
+
+/** Min / max inputs for a number or measurement attribute; applied on blur or Enter. */
+function RangeFacet({
+  facet,
+  value,
+  onApply,
+}: {
+  facet: FilterFacet;
+  value: { min?: number; max?: number };
+  onApply: (v: { min?: number; max?: number }) => void;
+}) {
+  const [min, setMin] = useState(value.min !== undefined ? String(value.min) : '');
+  const [max, setMax] = useState(value.max !== undefined ? String(value.max) : '');
+  const apply = () => {
+    const v: { min?: number; max?: number } = {};
+    if (min.trim() !== '' && Number.isFinite(Number(min))) v.min = Number(min);
+    if (max.trim() !== '' && Number.isFinite(Number(max))) v.max = Number(max);
+    if (v.min !== value.min || v.max !== value.max) onApply(v);
+  };
+  const unit = facet.unit ? ` (${facet.unit})` : '';
+  return (
+    <fieldset>
+      <legend className="text-xs font-bold uppercase tracking-wider text-brand-muted">
+        {facet.label}
+        {unit}
+      </legend>
+      <div className="mt-2 flex items-center gap-2">
+        {([['Min', min, setMin, facet.range!.min], ['Max', max, setMax, facet.range!.max]] as const).map(([label, val, set, hint]) => (
+          <input
+            key={label}
+            type="number"
+            step="any"
+            inputMode="decimal"
+            aria-label={`${facet.label} ${label.toLowerCase()}${unit}`}
+            placeholder={String(hint)}
+            value={val}
+            onChange={(e) => set(e.target.value)}
+            onBlur={apply}
+            onKeyDown={(e) => e.key === 'Enter' && apply()}
+            className="h-9 w-full rounded-lg border border-brand-border bg-white px-2 text-sm text-brand-ink"
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 function CatalogContent() {
   const router = useRouter();
@@ -30,10 +76,35 @@ function CatalogContent() {
   const inStock = searchParams.get('inStock') === 'true';
   const sort = searchParams.get('sort') || 'featured';
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
+  const filtersParam = searchParams.get('filters') || '';
+  const [facets, setFacets] = useState<FilterFacet[]>([]);
+
+  /** Chosen attribute filters, from the URL (shareable, back button works). */
+  const chosen = useMemo<Record<string, string[] | { min?: number; max?: number }>>(() => {
+    try {
+      const v = filtersParam ? JSON.parse(filtersParam) : {};
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  }, [filtersParam]);
+  const chosenCount = Object.keys(chosen).length;
 
   useEffect(() => {
     fetchCategories().then(setCategories);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!category) {
+      setFacets([]);
+      return;
+    }
+    fetchListingFilters(category, subcategory || undefined).then((f) => active && setFacets(f));
+    return () => {
+      active = false;
+    };
+  }, [category, subcategory]);
 
   useEffect(() => {
     let active = true;
@@ -50,6 +121,7 @@ function CatalogContent() {
       sort,
       page,
       limit: 24,
+      filters: category && chosenCount ? filtersParam : undefined,
     })
       .then((res) => {
         if (active) {
@@ -64,7 +136,7 @@ function CatalogContent() {
     return () => {
       active = false;
     };
-  }, [q, category, subcategory, brand, ids, maxPriceDollars, minRating, inStock, sort, page]);
+  }, [q, category, subcategory, brand, ids, maxPriceDollars, minRating, inStock, sort, page, filtersParam, chosenCount]);
 
   const updateParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams.toString());
@@ -72,6 +144,16 @@ function CatalogContent() {
     else next.set(key, value);
     if (key !== 'page') next.delete('page');
     router.push(`/products?${next.toString()}`);
+  };
+
+  const setAttributeFilter = (key: string, value: string[] | { min?: number; max?: number } | null) => {
+    const nextChosen = { ...chosen };
+    const empty =
+      value === null ||
+      (Array.isArray(value) ? value.length === 0 : value.min === undefined && value.max === undefined);
+    if (empty) delete nextChosen[key];
+    else nextChosen[key] = value;
+    updateParam('filters', Object.keys(nextChosen).length ? JSON.stringify(nextChosen) : null);
   };
 
   const clearAll = () => {
@@ -85,7 +167,7 @@ function CatalogContent() {
           <Filter className="h-4 w-4 text-brand-primary" aria-hidden="true" />
           Filters
         </h2>
-        {(category || subcategory || brand || ids || maxPriceDollars || minRating || inStock || q) && (
+        {(category || subcategory || brand || ids || maxPriceDollars || minRating || inStock || q || chosenCount > 0) && (
           <button
             type="button"
             onClick={clearAll}
@@ -107,7 +189,14 @@ function CatalogContent() {
               type="radio"
               name="category"
               checked={category === ''}
-              onChange={() => updateParam('category', null)}
+              onChange={() => {
+                const next = new URLSearchParams(searchParams.toString());
+                next.delete('category');
+                next.delete('subcategory');
+                next.delete('filters');
+                next.delete('page');
+                router.push(`/products?${next.toString()}`);
+              }}
               className="accent-brand-primary"
             />
             All Departments
@@ -123,6 +212,7 @@ function CatalogContent() {
                     const next = new URLSearchParams(searchParams.toString());
                     next.set('category', cat.slug);
                     next.delete('subcategory');
+                    next.delete('filters');
                     next.delete('page');
                     router.push(`/products?${next.toString()}`);
                   }}
@@ -136,7 +226,14 @@ function CatalogContent() {
                     <button
                       key={sub.slug}
                       type="button"
-                      onClick={() => updateParam('subcategory', subcategory === sub.slug ? null : sub.slug)}
+                      onClick={() => {
+                        const next = new URLSearchParams(searchParams.toString());
+                        if (subcategory === sub.slug) next.delete('subcategory');
+                        else next.set('subcategory', sub.slug);
+                        next.delete('filters');
+                        next.delete('page');
+                        router.push(`/products?${next.toString()}`);
+                      }}
                       className={`block text-left text-xs ${
                         subcategory === sub.slug
                           ? 'font-bold text-brand-primary'
@@ -152,6 +249,38 @@ function CatalogContent() {
           ))}
         </div>
       </fieldset>
+
+      {facets.map((facet) =>
+        facet.values ? (
+          <fieldset key={facet.key}>
+            <legend className="text-xs font-bold uppercase tracking-wider text-brand-muted">{facet.label}</legend>
+            <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+              {facet.values.map((value) => {
+                const list = Array.isArray(chosen[facet.key]) ? (chosen[facet.key] as string[]) : [];
+                const on = list.includes(value);
+                return (
+                  <label key={value} className="flex cursor-pointer items-center gap-2.5 text-sm text-brand-ink">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() => setAttributeFilter(facet.key, on ? list.filter((v) => v !== value) : [...list, value])}
+                      className="h-4 w-4 rounded accent-brand-primary"
+                    />
+                    {value}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        ) : facet.range ? (
+          <RangeFacet
+            key={`${facet.key}:${filtersParam}`}
+            facet={facet}
+            value={Array.isArray(chosen[facet.key]) ? {} : (chosen[facet.key] as { min?: number; max?: number }) || {}}
+            onApply={(v) => setAttributeFilter(facet.key, v)}
+          />
+        ) : null,
+      )}
 
       {/* Price Range */}
       <div>

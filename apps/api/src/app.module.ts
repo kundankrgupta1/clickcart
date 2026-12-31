@@ -14,6 +14,13 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { HeroBannersModule } from './modules/hero-banners/hero-banners.module';
 import { WishlistModule } from './modules/wishlist/wishlist.module';
 import { CustomerModule } from './modules/customer/customer.module';
+import { FulfillmentModule } from './modules/fulfillment/fulfillment.module';
+import { WmsModule } from './modules/wms/wms.module';
+import { HealthModule } from './modules/health/health.module';
+import { BusinessModule } from './modules/business/business.module';
+import { MerchandisingModule } from './modules/merchandising/merchandising.module';
+import { TaxationModule } from './modules/taxation/taxation.module';
+import { PromotionsModule } from './modules/promotions/promotions.module';
 
 @Module({
   imports: [
@@ -22,6 +29,11 @@ import { CustomerModule } from './modules/customer/customer.module';
       inject: [ConfigService],
       useFactory: buildTypeOrmConfig,
     }),
+    HealthModule,
+    BusinessModule,
+    MerchandisingModule,
+    TaxationModule,
+    PromotionsModule,
     AuthModule,
     CategoriesModule,
     ProductsModule,
@@ -34,6 +46,8 @@ import { CustomerModule } from './modules/customer/customer.module';
     HeroBannersModule,
     WishlistModule,
     CustomerModule,
+    FulfillmentModule,
+    WmsModule,
   ],
 })
 export class AppModule {}

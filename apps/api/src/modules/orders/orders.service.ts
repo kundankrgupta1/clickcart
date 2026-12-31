@@ -1,141 +1,376 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { randomInt } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import {
   Cart,
   CartItem,
-  InventoryChangeType,
-  InventoryLog,
+  Category,
   Order,
   OrderItem,
+  OrderShipment,
   OrderStatus,
   OrderStatusHistory,
   PaymentProvider,
   PaymentStatus,
+  Product,
+  ProductStatus,
   ProductVariant,
+  PromotionRedemption,
+  ShipmentInventoryState,
+  ShipmentStatus,
 } from '../../database/entities';
 import { PaymentGatewayRegistry } from '../payments/payment-gateway.registry';
+import { ShipmentPlannerService } from '../fulfillment/shipment-planner.service';
+import { WarehouseStockService } from '../fulfillment/warehouse-stock.service';
+import {
+  ORDER_STAGE,
+  ShipmentLifecycleService,
+} from '../fulfillment/shipment-lifecycle.service';
+import { LogisticsWebhookDto } from '../fulfillment/dto/fulfillment.dto';
+import { isValidIndianPincode } from '../fulfillment/utils/pincode.util';
 import { OrderNotificationService } from './order-notification.service';
+import { checkAdminTransition } from './order-transitions';
+import { PricingService, Quote } from '../promotions/pricing.service';
+import { BusinessSettingsService } from '../business/business-settings.service';
 import {
   CreateOrderDto,
+  QuoteDto,
   UpdateOrderStatusDto,
   VerifyPaymentDto,
 } from './dto/order.dto';
 
+export interface ShipmentRollUp {
+  order: Order;
+  newOrderStatus: OrderStatus | null;
+  parcels: number;
+}
+
+const ORDER_RELATIONS = ['items', 'statusHistory', 'shipments', 'shipments.warehouse'];
+
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     @InjectRepository(Order)
     private readonly ordersRepo: Repository<Order>,
     private readonly paymentRegistry: PaymentGatewayRegistry,
     private readonly notifier: OrderNotificationService,
+    private readonly planner: ShipmentPlannerService,
+    private readonly warehouseStock: WarehouseStockService,
+    private readonly shipmentLifecycle: ShipmentLifecycleService,
+    private readonly business: BusinessSettingsService,
+    private readonly pricing: PricingService,
   ) {}
 
+  /**
+   * Master §10: the price the customer will pay, worked out on the server from the database
+   * (never from prices the browser sends). Used by the cart and the checkout review; createOrder
+   * runs the same calculation again inside its transaction before anything is saved.
+   */
+  async quote(dto: QuoteDto, customer: { userId: string | null; email: string | null }) {
+    if (!dto.items?.length) throw new BadRequestException('The cart is empty');
+    const pincode = dto.postalCode?.trim() ?? '';
+    const lines: Array<{ key: string; variant: ProductVariant & { product: Product }; quantity: number; warehouseId: string | null }> = [];
+    let shippingCents = 0;
+    let delivery: { deliverable: boolean; message: string; pincode: string } | null = null;
+    const notForSale: string[] = [];
+
+    if (isValidIndianPincode(pincode)) {
+      const plan = await this.planner.plan(pincode, dto.items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })));
+      delivery = { deliverable: plan.deliverable, message: plan.message, pincode };
+      if (plan.deliverable) {
+        shippingCents = plan.shippingCents;
+        plan.shipments.forEach((s) => s.lines.forEach((l, i) => lines.push({ key: `${l.variant.id}:${s.warehouse.id}:${i}`, variant: l.variant, quantity: l.quantity, warehouseId: s.warehouse.id })));
+      }
+    }
+    if (!lines.length) {
+      // No PIN code yet, or not deliverable there: price the items without shipping or a supplying warehouse.
+      const variants = await this.dataSource.getRepository(ProductVariant).find({ where: { id: In(dto.items.map((i) => i.variantId)) }, relations: ['product'] });
+      const byId = new Map(variants.map((v) => [v.id, v as ProductVariant & { product: Product }]));
+      for (const item of dto.items) {
+        const v = byId.get(item.variantId);
+        if (!v) {
+          notForSale.push(item.variantId);
+          continue;
+        }
+        lines.push({ key: v.id, variant: v, quantity: item.quantity, warehouseId: null });
+      }
+    }
+    const sellable: typeof lines = [];
+    for (const l of lines) {
+      const p = l.variant.product;
+      if (!l.variant.isActive || p?.status !== ProductStatus.ACTIVE || !(await this.business.isCategoryEnabled(p.categoryId))) notForSale.push(l.variant.sku);
+      else sellable.push(l);
+    }
+
+    const quote = await this.pricing.quote(sellable, {
+      couponCode: dto.couponCode,
+      shippingCents,
+      deliveryState: dto.stateProvince,
+      customer,
+    });
+    // One entry per cart item (a split shipment shows the item once).
+    const items = new Map<string, { variantId: string; quantity: number; unitPriceCents: number; mrpCents: number | null; grossCents: number; discountCents: number; netCents: number; taxCents: number; offerLabel: string | null; discountPercent: number | null }>();
+    for (const l of quote.lines) {
+      const e = items.get(l.variantId);
+      if (e) {
+        e.quantity += l.quantity;
+        e.grossCents += l.grossCents;
+        e.discountCents += l.discountCents;
+        e.netCents += l.netCents;
+        e.taxCents += l.tax.taxPaise;
+      } else {
+        items.set(l.variantId, {
+          variantId: l.variantId,
+          quantity: l.quantity,
+          unitPriceCents: l.unitPriceCents,
+          mrpCents: l.mrpCents,
+          grossCents: l.grossCents,
+          discountCents: l.discountCents,
+          netCents: l.netCents,
+          taxCents: l.tax.taxPaise,
+          offerLabel: l.automatic?.label ?? null,
+          discountPercent: l.discountPercent,
+        });
+      }
+    }
+    return {
+      items: [...items.values()],
+      coupon: quote.coupon,
+      offers: quote.applied.map(({ label, kind, code, discountCents }) => ({ label, kind, code, discountCents })),
+      totals: quote.totals,
+      delivery,
+      notForSale: [...new Set(notForSale)],
+    };
+  }
+
+  /**
+   * Places an order with split-warehouse routing. In ONE transaction:
+   *   1. lock the candidate warehouse_inventory rows (FOR UPDATE, id order),
+   *   2. route each line to the nearest warehouse(s) with stock and price the parcels,
+   *   3. reserve stock (guarded reserved_qty increment) and write order, shipments and lines.
+   * Any failure rolls everything back, so stock can neither oversell nor leak reservations.
+   */
   async createOrder(dto: CreateOrderDto, userId?: string) {
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Checkout items cannot be empty');
+    }
+    const deliveryPincode = dto.shippingAddress.postalCode?.trim() ?? '';
+    if (!isValidIndianPincode(deliveryPincode)) {
+      throw new BadRequestException('A valid 6-digit PIN code is required in the shipping address');
+    }
+
+    const gateway = this.paymentRegistry.getGateway(dto.paymentProvider ?? PaymentProvider.RAZORPAY);
+    if (gateway.mode === 'unavailable') {
+      throw new ServiceUnavailableException('Online payment is not configured, so orders cannot be placed right now.');
     }
 
     const orderNumber = this.generateOrderNumber();
 
     const createdOrder = await this.dataSource.transaction(async (manager) => {
-      let subtotalCents = 0;
-      const lineItems: Partial<OrderItem>[] = [];
+      const plan = await this.planner.plan(
+        deliveryPincode,
+        dto.items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+        { manager, lock: true },
+      );
 
-      for (const item of dto.items) {
-        const variant = await manager.findOne(ProductVariant, {
-          where: { id: item.variantId },
-          relations: ['product', 'product.category'],
-          lock: { mode: 'pessimistic_write' },
+      if (!plan.deliverable) {
+        const details = plan.unavailable
+          .map((u) => {
+            const label = u.productTitle ? `${u.productTitle} (${u.sku})` : `Item ${u.variantId}`;
+            if (u.reason === 'OUT_OF_STOCK_FOR_LOCATION') return `${label}: only ${u.availableQty} available`;
+            if (u.reason === 'NOT_SERVICEABLE') return `${label}: cannot ship to ${deliveryPincode}`;
+            return `${label}: unavailable`;
+          })
+          .join('; ');
+        throw new BadRequestException(`${plan.message}. ${details}`);
+      }
+
+      // FR-BIZ-001: nothing from a switched-off vertical, or an archived product or SKU, can be bought.
+      const notForSale: string[] = [];
+      for (const l of plan.shipments.flatMap((s) => s.lines)) {
+        const p = l.variant.product;
+        if (!l.variant.isActive || p?.status !== ProductStatus.ACTIVE || !(await this.business.isCategoryEnabled(p.categoryId))) {
+          notForSale.push(p?.title ? `${p.title} (${l.variant.sku})` : l.variant.sku);
+        }
+      }
+      if (notForSale.length) {
+        throw new BadRequestException(`These items are no longer sold: ${[...new Set(notForSale)].join(', ')}. Remove them from your cart to continue.`);
+      }
+
+      const productIds = [...new Set(plan.shipments.flatMap((s) => s.lines.map((l) => l.variant.productId)))];
+      const categories = await manager.find(Category, {
+        where: { id: In(plan.shipments.flatMap((s) => s.lines.map((l) => l.variant.product.categoryId))) },
+      });
+      const categoryName = new Map(categories.map((c) => [c.id, c.name]));
+
+      // Master §10: prices, promotions and GST come from the database, worked out again here inside
+      // the transaction (promotion usage rows locked). Listed prices include GST (decision B2):
+      // discounts come off first and GST is worked out backwards from what is paid, per line.
+      const allLines = plan.shipments.flatMap((s) => s.lines);
+      const lineKey = new Map(allLines.map((l, i) => [l, `${i}`]));
+      const customerEmail = dto.customerEmail.trim().toLowerCase();
+      const quote: Quote = await this.pricing.quote(
+        allLines.map((l) => ({ key: lineKey.get(l)!, variant: l.variant, quantity: l.quantity, warehouseId: l.warehouseId })),
+        {
+          couponCode: dto.couponCode,
+          shippingCents: plan.shippingCents,
+          deliveryState: dto.shippingAddress.stateProvince,
+          customer: { userId: userId ?? null, email: customerEmail },
+          manager,
+          lock: true,
+        },
+      );
+      if (quote.coupon.status === 'REJECTED') throw new BadRequestException(quote.coupon.message);
+      if (dto.expectedTotalCents != null && dto.expectedTotalCents !== quote.totals.totalCents) {
+        throw new ConflictException({
+          message: 'The price of your order has changed since you reviewed it. Check the new total and place the order again.',
+          totalCents: quote.totals.totalCents,
         });
+      }
+      const pricedLine = new Map(quote.lines.map((p) => [p.key, p]));
+      const priced = (l: (typeof allLines)[number]) => pricedLine.get(lineKey.get(l)!)!;
+      const subtotalCents = quote.totals.grossCents;
+      const discountCents = quote.totals.discountCents;
+      const shippingCents = quote.totals.shippingPayableCents;
+      const taxCents = quote.totals.taxCents;
+      const totalCents = quote.totals.totalCents;
 
-        if (!variant || !variant.isActive) {
-          throw new NotFoundException(`Variant ${item.variantId} is unavailable`);
+      const savedOrder = await manager.save(
+        Order,
+        manager.create(Order, {
+          orderNumber,
+          userId: userId ?? null,
+          customerEmail,
+          customerName: dto.customerName.trim(),
+          shippingAddress: { ...dto.shippingAddress, postalCode: deliveryPincode },
+          currency: 'INR',
+          subtotalCents,
+          shippingCents,
+          discountCents,
+          taxCents,
+          pricesIncludeTax: true,
+          couponCode: quote.coupon.status === 'APPLIED' ? quote.coupon.code : null,
+          shippingDiscountCents: quote.totals.shippingDiscountCents,
+          promotionSnapshot: quote.applied,
+          totalCents,
+          status: OrderStatus.ORDER_PLACED,
+          paymentProvider: dto.paymentProvider ?? PaymentProvider.RAZORPAY,
+          paymentStatus: PaymentStatus.PENDING,
+          estimatedDeliveryAt: plan.estimate ? new Date(`${plan.estimate.latestDate}T12:00:00Z`) : null,
+        }),
+      );
+
+      // Checkout is a system move: the customer is not an admin, so no actor is recorded.
+      const ctx = { reason: `Order ${orderNumber} checkout`, actorAdminId: null };
+      for (const [index, s] of plan.shipments.entries()) {
+        for (const line of s.lines) {
+          await this.warehouseStock.reserve(manager, line.inventoryId, line.quantity, ctx);
         }
 
-        const available = variant.stockQuantity - variant.reservedQuantity;
-        if (item.quantity > available) {
-          throw new BadRequestException(
-            `Insufficient stock for ${variant.product.title} (${variant.sku}). Available: ${available}`,
-          );
-        }
-
-        const previousStock = variant.stockQuantity;
-        variant.stockQuantity -= item.quantity;
-        await manager.save(ProductVariant, variant);
-
-        await manager.save(
-          InventoryLog,
-          manager.create(InventoryLog, {
-            variantId: variant.id,
-            changeType: InventoryChangeType.ORDER_FULFILLED,
-            delta: -item.quantity,
-            previousStock,
-            newStock: variant.stockQuantity,
-            reason: `Order ${orderNumber}`,
-            actorUserId: userId ?? null,
+        const shipment = await manager.save(
+          OrderShipment,
+          manager.create(OrderShipment, {
+            orderId: savedOrder.id,
+            shipmentNumber: `${orderNumber}-S${index + 1}`,
+            warehouseId: s.warehouse.id,
+            shipmentStatus: ShipmentStatus.PENDING,
+            inventoryState: ShipmentInventoryState.RESERVED,
+            courierName: s.courierName,
+            estimatedDeliveryDate: s.estimate?.latestDate ?? null,
+            estimatedDeliveryLabel: s.estimate?.label ?? null,
+            shippingCents: plan.freeShippingApplied || quote.totals.shippingPayableCents === 0 ? 0 : s.rateCents,
+            chargeableWeightKg: s.chargeableWeightKg.toFixed(3),
+            trackingEvents: [
+              {
+                status: ShipmentStatus.PENDING,
+                at: new Date().toISOString(),
+                location: s.warehouse.city,
+                note: `Reserved at ${s.warehouse.name}`,
+                source: 'CHECKOUT',
+              },
+            ],
           }),
         );
 
-        const lineTotalCents = variant.priceCents * item.quantity;
-        subtotalCents += lineTotalCents;
-
-        lineItems.push({
-          productId: variant.productId,
-          variantId: variant.id,
-          categoryName: variant.product.category?.name ?? 'General',
-          productTitle: variant.product.title,
-          sku: variant.sku,
-          variantAttributes: variant.attributes,
-          unitPriceCents: variant.priceCents,
-          quantity: item.quantity,
-          lineTotalCents,
-        });
+        await manager.save(
+          OrderItem,
+          s.lines.map((l) =>
+            manager.create(OrderItem, {
+              orderId: savedOrder.id,
+              shipmentId: shipment.id,
+              warehouseId: s.warehouse.id,
+              productId: l.variant.productId,
+              variantId: l.variant.id,
+              categoryName: categoryName.get(l.variant.product.categoryId) ?? 'General',
+              productTitle: l.variant.product.title,
+              sku: l.variant.sku,
+              variantAttributes: l.variant.attributes,
+              unitPriceCents: l.variant.priceCents,
+              quantity: l.quantity,
+              lineTotalCents: l.variant.priceCents * l.quantity,
+              discountCents: priced(l).discountCents,
+              taxCents: priced(l).tax.taxPaise,
+              taxRateBps: priced(l).tax.rateBps,
+              // Immutable pricing and tax snapshot (master §10, §18).
+              mrpCents: priced(l).mrpCents,
+              promotionId: priced(l).automatic?.promotionId ?? null,
+              promotionLabel: priced(l).automatic?.label ?? null,
+              couponDiscountCents: priced(l).couponDiscountCents,
+              taxBasis: priced(l).tax.basis,
+              taxBasisReason: priced(l).tax.reason,
+              hsnCode: priced(l).tax.hsnCode,
+              taxRuleId: priced(l).tax.ruleId,
+              taxClassification: priced(l).tax.classification,
+              supplierGstin: priced(l).tax.supplierGstin,
+              supplierStateCode: priced(l).tax.supplierStateCode,
+              placeOfSupplyCode: priced(l).tax.placeOfSupplyCode,
+              taxableCents: priced(l).tax.taxablePaise,
+              cgstCents: priced(l).tax.componentsKnown ? priced(l).tax.cgstPaise : null,
+              sgstCents: priced(l).tax.componentsKnown ? priced(l).tax.sgstPaise : null,
+              utgstCents: priced(l).tax.componentsKnown ? priced(l).tax.utgstPaise : null,
+              igstCents: priced(l).tax.componentsKnown ? priced(l).tax.igstPaise : null,
+              cessRateBps: priced(l).tax.cessBps,
+              cessCents: priced(l).tax.cessPaise,
+            }),
+          ),
+        );
       }
 
-      const shippingCents = subtotalCents >= 149900 ? 0 : 9900;
-      const taxCents = Math.round(subtotalCents * 0.18);
-      const totalCents = subtotalCents + shippingCents + taxCents;
-
-      const order = manager.create(Order, {
-        orderNumber,
-        userId: userId ?? null,
-        customerEmail: dto.customerEmail.trim().toLowerCase(),
-        customerName: dto.customerName.trim(),
-        shippingAddress: dto.shippingAddress,
-        currency: 'INR',
-        subtotalCents,
-        shippingCents,
-        taxCents,
-        totalCents,
-        status: OrderStatus.ORDER_PLACED,
-        paymentProvider: dto.paymentProvider ?? PaymentProvider.RAZORPAY,
-        paymentStatus: PaymentStatus.PENDING,
-        estimatedDeliveryAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
-      });
-
-      const savedOrder = await manager.save(Order, order);
-
-      await manager.save(
-        OrderItem,
-        lineItems.map((li) => manager.create(OrderItem, { ...li, orderId: savedOrder.id })),
-      );
-
+      const cities = [...new Set(plan.shipments.map((s) => s.warehouse.city))];
       await manager.save(
         OrderStatusHistory,
         manager.create(OrderStatusHistory, {
           orderId: savedOrder.id,
           status: OrderStatus.ORDER_PLACED,
-          note: 'Order received and inventory allocated.',
-          location: 'Global Fulfillment Hub',
+          note:
+            plan.shipments.length > 1
+              ? `Order received. Ships in ${plan.shipments.length} packages for ${productIds.length} product(s).`
+              : 'Order received and inventory reserved.',
+          location: `Fulfilment: ${cities.join(', ')}`.slice(0, 160),
           notifiedEmail: true,
         }),
       );
+
+      // Promotion uses: counted while the order is not cancelled (an expired or cancelled order frees them).
+      if (quote.applied.length) {
+        await manager.save(
+          PromotionRedemption,
+          quote.applied.map((a) =>
+            manager.create(PromotionRedemption, { promotionId: a.id, orderId: savedOrder.id, userId: userId ?? null, customerEmail, discountCents: a.discountCents }),
+          ),
+        );
+      }
 
       // Clear persistent cart if present
       if (userId || dto.guestToken) {
@@ -150,9 +385,6 @@ export class OrdersService {
       return savedOrder;
     });
 
-    const gateway = this.paymentRegistry.getGateway(
-      dto.paymentProvider ?? PaymentProvider.RAZORPAY,
-    );
     const paymentIntent = await gateway.createPaymentIntent({
       orderNumber: createdOrder.orderNumber,
       amountCents: createdOrder.totalCents,
@@ -164,7 +396,7 @@ export class OrdersService {
       paymentReference: paymentIntent.referenceId,
     });
 
-    const fullOrder = await this.trackOrder(createdOrder.orderNumber);
+    const fullOrder = await this.findOrderForCustomer(createdOrder.orderNumber, userId);
     await this.notifier.sendStatusEmail(fullOrder, OrderStatus.ORDER_PLACED);
 
     return {
@@ -173,62 +405,177 @@ export class OrdersService {
     };
   }
 
-  async verifyPayment(orderNumber: string, dto: VerifyPaymentDto) {
-    const order = await this.ordersRepo.findOne({ where: { orderNumber } });
-    if (!order) {
-      throw new NotFoundException('Order not found');
-    }
+  /**
+   * Customer confirms payment for their own order (FR-PAY-001, FR-PAY-002).
+   * - only the order's owner (else 404, so order numbers cannot be probed),
+   * - the gateway payload must be valid for THIS order's gateway reference,
+   * - a rejected attempt changes nothing (a forged call cannot fail someone else's payment),
+   * - repeating a successful verification is a no-op.
+   * The row is locked so this cannot race the unpaid-order expiry job.
+   */
+  async verifyPayment(orderNumber: string, dto: VerifyPaymentDto, userId: string) {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const order = await manager.findOne(Order, { where: { orderNumber }, lock: { mode: 'pessimistic_write' } });
+      if (!order || !order.userId || order.userId !== userId) {
+        throw new NotFoundException('Order not found');
+      }
+      if (order.paymentStatus === PaymentStatus.PAID) return { order, newlyPaid: false };
+      if (order.paymentStatus === PaymentStatus.REFUNDED) {
+        throw new ConflictException('This order has been refunded');
+      }
 
-    const gateway = this.paymentRegistry.getGateway(order.paymentProvider);
-    const verified = await gateway.verifyPayment(dto.payload);
-    if (!verified) {
-      await this.ordersRepo.update(order.id, { paymentStatus: PaymentStatus.FAILED });
-      throw new BadRequestException('Payment signature verification failed');
-    }
+      const gateway = this.paymentRegistry.getGateway(order.paymentProvider);
+      const verified = await gateway.verifyPayment(dto.payload ?? {}, order.paymentReference ?? '');
+      if (!verified) {
+        throw new BadRequestException('Payment could not be verified. If money was deducted, it will be confirmed or refunded automatically.');
+      }
 
-    await this.ordersRepo.update(order.id, { paymentStatus: PaymentStatus.PAID });
-    return this.trackOrder(orderNumber);
+      order.paymentStatus = PaymentStatus.PAID;
+      await manager.save(Order, order);
+      if (order.status === OrderStatus.CANCELLED) {
+        // Paid after the payment window closed and the reservation was released: money is
+        // captured but the order stays cancelled. Flag it for a refund instead of reviving it.
+        await manager.save(
+          OrderStatusHistory,
+          manager.create(OrderStatusHistory, {
+            orderId: order.id,
+            status: OrderStatus.CANCELLED,
+            note: 'Payment received after the order was cancelled. A refund is required.',
+            notifiedEmail: false,
+          }),
+        );
+      }
+      return { order, newlyPaid: true };
+    });
+
+    if (result.order.status === OrderStatus.CANCELLED && result.newlyPaid) {
+      this.logger.warn(`Order ${orderNumber} was paid after cancellation: refund required (ref ${result.order.paymentReference})`);
+      throw new ConflictException('Your payment arrived after this order expired. The amount will be refunded to you.');
+    }
+    return this.findOrderForCustomer(orderNumber, userId);
   }
 
+  /**
+   * Public tracker (FR-ORD-003): status, timeline and parcels only. No name, email, phone,
+   * street address, payment reference or prices; the order's owner uses findOrderForCustomer.
+   */
   async trackOrder(orderNumber: string) {
-    const order = await this.ordersRepo.findOne({
-      where: { orderNumber },
-      relations: ['items', 'statusHistory'],
-      order: {
-        statusHistory: { createdAt: 'ASC' },
+    const order = await this.loadOrder(orderNumber);
+    if (!order) throw new NotFoundException(`Order ${orderNumber} not found`);
+    const view = this.toCustomerView(order);
+    return {
+      orderNumber: view.orderNumber,
+      status: view.status,
+      paymentProvider: view.paymentProvider,
+      paymentStatus: view.paymentStatus,
+      courierName: view.courierName,
+      trackingNumber: view.trackingNumber,
+      estimatedDeliveryAt: view.estimatedDeliveryAt,
+      createdAt: view.createdAt,
+      updatedAt: view.updatedAt,
+      deliveryArea: {
+        city: view.shippingAddress?.city ?? null,
+        stateProvince: view.shippingAddress?.stateProvince ?? null,
       },
-    });
-    if (!order) {
+      items: (view.items ?? []).map((i) => ({
+        id: i.id,
+        shipmentId: i.shipmentId,
+        productId: i.productId,
+        productTitle: i.productTitle,
+        sku: i.sku,
+        variantAttributes: i.variantAttributes,
+        quantity: i.quantity,
+      })),
+      statusHistory: (view.statusHistory ?? []).map((h) => ({
+        id: h.id,
+        status: h.status,
+        note: h.note,
+        location: h.location,
+        createdAt: h.createdAt,
+      })),
+      shipments: (view.shipments ?? []).map((sh) => ({
+        id: sh.id,
+        shipmentNumber: sh.shipmentNumber,
+        shipmentStatus: sh.shipmentStatus,
+        courierName: sh.courierName,
+        awbNumber: sh.awbNumber,
+        trackingUrl: sh.trackingUrl,
+        estimatedDeliveryDate: sh.estimatedDeliveryDate,
+        estimatedDeliveryLabel: sh.estimatedDeliveryLabel,
+        dispatchedAt: sh.dispatchedAt,
+        trackingEvents: sh.trackingEvents,
+        warehouse: sh.warehouse ? { city: sh.warehouse.city, state: sh.warehouse.state } : null,
+      })),
+    };
+  }
+
+  /** The full order for its owner (FR-ORD-003). Anyone else gets 404. */
+  async findOrderForCustomer(orderNumber: string, userId?: string | null) {
+    const order = await this.loadOrder(orderNumber);
+    if (!order || !userId || order.userId !== userId) {
       throw new NotFoundException(`Order ${orderNumber} not found`);
     }
-    return order;
+    return this.toCustomerView(order);
+  }
+
+  private loadOrder(orderNumber: string) {
+    return this.ordersRepo.findOne({
+      where: { orderNumber },
+      relations: ORDER_RELATIONS,
+      order: {
+        statusHistory: { createdAt: 'ASC' },
+        shipments: { shipmentNumber: 'ASC' },
+      },
+    });
   }
 
   async findMyOrders(userId: string) {
-    return this.ordersRepo.find({
+    const orders = await this.ordersRepo.find({
       where: { userId },
-      relations: ['items', 'statusHistory'],
-      order: { createdAt: 'DESC' },
+      relations: ORDER_RELATIONS,
+      order: { createdAt: 'DESC', shipments: { shipmentNumber: 'ASC' } },
     });
+    return orders.map((o) => this.toCustomerView(o));
   }
 
   async findAllAdmin() {
     return this.ordersRepo.find({
-      relations: ['items', 'statusHistory'],
-      order: { createdAt: 'DESC' },
+      relations: ORDER_RELATIONS,
+      order: { createdAt: 'DESC', shipments: { shipmentNumber: 'ASC' } },
     });
   }
 
-  async updateStatus(orderId: string, dto: UpdateOrderStatusDto) {
-    const order = await this.ordersRepo.findOne({ where: { id: orderId } });
-    if (!order) {
-      throw new NotFoundException('Order not found');
-    }
+  /**
+   * Admin status change. Cascades to shipments in the same transaction:
+   * SHIPPED and later commit reserved stock; CANCELLED releases undispatched reservations.
+   */
+  async updateStatus(orderId: string, dto: UpdateOrderStatusDto, actorAdminId?: string) {
+    const order = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(Order, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) {
+        throw new NotFoundException('Order not found');
+      }
+      const check = checkAdminTransition(locked.status, dto.status, locked.paymentStatus);
+      if (!check.ok) {
+        throw new BadRequestException(check.reason);
+      }
 
-    order.status = dto.status;
-    if (dto.courierName !== undefined) order.courierName = dto.courierName;
-    if (dto.trackingNumber !== undefined) order.trackingNumber = dto.trackingNumber;
-    await this.ordersRepo.save(order);
+      locked.status = dto.status;
+      if (dto.courierName !== undefined) locked.courierName = dto.courierName;
+      if (dto.trackingNumber !== undefined) locked.trackingNumber = dto.trackingNumber;
+      await manager.save(Order, locked);
+
+      await this.shipmentLifecycle.applyOrderStatus(manager, locked.id, dto.status, {
+        orderNumber: locked.orderNumber,
+        courierName: dto.courierName,
+        trackingNumber: dto.trackingNumber,
+        actorAdminId,
+      });
+      return locked;
+    });
 
     const emailSent = await this.notifier.sendStatusEmail(order, dto.status, dto.note);
 
@@ -244,14 +591,125 @@ export class OrdersService {
 
     return this.ordersRepo.findOne({
       where: { id: order.id },
-      relations: ['items', 'statusHistory'],
-      order: { statusHistory: { createdAt: 'ASC' } },
+      relations: ORDER_RELATIONS,
+      order: { statusHistory: { createdAt: 'ASC' }, shipments: { shipmentNumber: 'ASC' } },
     });
   }
 
+  /**
+   * Courier tracking update for one parcel. Updates the shipment (and its stock), then
+   * advances the order to the status implied by ALL its parcels, emailing the customer
+   * only when the order-level status actually moves forward.
+   */
+  async handleLogisticsEvent(dto: LogisticsWebhookDto) {
+    if (!dto.awbNumber && !dto.shipmentNumber) {
+      throw new BadRequestException('awbNumber or shipmentNumber is required');
+    }
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const { shipment, changed } = await this.shipmentLifecycle.applyCarrierEvent(manager, dto);
+      if (!changed) {
+        const order = await manager.findOneOrFail(Order, { where: { id: shipment.orderId } });
+        return { shipment, order, changed, newOrderStatus: null as OrderStatus | null, parcels: 0 };
+      }
+      return { shipment, changed, ...(await this.rollUpOrderFromShipments(manager, shipment)) };
+    });
+
+    if (result.changed) {
+      await this.recordShipmentProgress(result, dto.note, dto.location);
+    }
+
+    return {
+      received: true,
+      applied: result.changed,
+      shipmentNumber: result.shipment.shipmentNumber,
+      shipmentStatus: result.shipment.shipmentStatus,
+      orderNumber: result.order.orderNumber,
+      orderStatus: result.order.status,
+    };
+  }
+
+  /**
+   * Inside the caller's transaction, after a parcel changed: move the order forward to the
+   * status implied by ALL its parcels (never backwards, never out of CANCELLED).
+   */
+  async rollUpOrderFromShipments(manager: EntityManager, shipment: OrderShipment): Promise<ShipmentRollUp> {
+    const order = await manager.findOne(Order, {
+      where: { id: shipment.orderId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!order) throw new NotFoundException('Order not found for shipment');
+
+    const parcels = await manager.find(OrderShipment, { where: { orderId: order.id } });
+    const rolled = ShipmentLifecycleService.rollUpOrderStatus(parcels);
+    let newOrderStatus: OrderStatus | null = null;
+    if (rolled && order.status !== OrderStatus.CANCELLED && ORDER_STAGE[rolled] > ORDER_STAGE[order.status]) {
+      order.status = rolled;
+      newOrderStatus = rolled;
+    }
+    if (parcels.length === 1) {
+      order.courierName = shipment.courierName ?? order.courierName;
+      order.trackingNumber = shipment.awbNumber ?? order.trackingNumber;
+    }
+    await manager.save(Order, order);
+    return { order, newOrderStatus, parcels: parcels.length };
+  }
+
+  /**
+   * After commit: add a customer-visible timeline entry for the parcel step and email the
+   * customer when the ORDER status moved (e.g. all parcels packed, first parcel shipped).
+   */
+  async recordShipmentProgress(
+    r: ShipmentRollUp & { shipment: OrderShipment },
+    note?: string,
+    location?: string,
+  ) {
+    const label = r.shipment.shipmentStatus.replace(/_/g, ' ').toLowerCase();
+    const text =
+      r.parcels > 1
+        ? `Package ${r.shipment.shipmentNumber.split('-').pop()} ${label}${note ? `: ${note}` : ''}`
+        : note ?? `Shipment ${label}`;
+    const emailSent = r.newOrderStatus
+      ? await this.notifier.sendStatusEmail(r.order, r.newOrderStatus, text)
+      : false;
+    await this.dataSource.getRepository(OrderStatusHistory).save(
+      this.dataSource.getRepository(OrderStatusHistory).create({
+        orderId: r.order.id,
+        status: r.order.status,
+        note: text.slice(0, 255),
+        location: location?.slice(0, 160) ?? null,
+        notifiedEmail: emailSent,
+      }),
+    );
+  }
+
+  /**
+   * Strip internals before a customer sees the order: warehouse details, which employee
+   * did what, and in-warehouse steps (picking) that mean nothing to the customer.
+   */
+  private toCustomerView(order: Order): Order {
+    const internal = new Set<ShipmentStatus>([ShipmentStatus.PICKING, ShipmentStatus.PICKED]);
+    for (const s of order.shipments ?? []) {
+      if (s.warehouse) {
+        s.warehouse = { name: s.warehouse.name, city: s.warehouse.city, state: s.warehouse.state } as typeof s.warehouse;
+      }
+      s.trackingEvents = (s.trackingEvents ?? [])
+        .filter((e) => !internal.has(e.status))
+        .map(({ actorName: _actor, ...e }) => e);
+      if (internal.has(s.shipmentStatus)) s.shipmentStatus = ShipmentStatus.PENDING;
+      for (const k of ['pickedByAdminId', 'packedByAdminId', 'dispatchedByAdminId', 'pickedBy', 'packedBy', 'dispatchedBy', 'boxSize', 'packageWeightGrams'] as const) {
+        (s as unknown as Record<string, unknown>)[k] = undefined;
+      }
+    }
+    return order;
+  }
+
+  /** ORD-YYYYMMDD-XXXXXXX: 7 characters from a 32-letter alphabet (no 0/O/1/I), cryptographic source (FR-ORD-004). */
   private generateOrderNumber(): string {
     const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randPart = Math.random().toString(36).substring(2, 7).toUpperCase();
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let randPart = '';
+    for (let i = 0; i < 7; i++) randPart += alphabet[randomInt(alphabet.length)];
     return `ORD-${datePart}-${randPart}`;
   }
 }

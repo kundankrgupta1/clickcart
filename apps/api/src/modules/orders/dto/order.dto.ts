@@ -103,6 +103,45 @@ export class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => CheckoutItemDto)
   items: CheckoutItemDto[];
+
+  @ApiPropertyOptional({ description: 'Coupon code; an invalid code fails the order with the reason' })
+  @IsOptional()
+  @IsString()
+  couponCode?: string;
+
+  @ApiPropertyOptional({ description: 'Total the customer reviewed, in paise. If the server total differs, the order is refused with 409.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedTotalCents?: number;
+}
+
+export class QuoteDto {
+  @ApiProperty({ type: [CheckoutItemDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CheckoutItemDto)
+  items: CheckoutItemDto[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  couponCode?: string;
+
+  @ApiPropertyOptional({ description: 'Delivery PIN code: adds shipping and the supplying warehouse' })
+  @IsOptional()
+  @IsString()
+  postalCode?: string;
+
+  @ApiPropertyOptional({ description: 'Delivery state: decides CGST and SGST or IGST' })
+  @IsOptional()
+  @IsString()
+  stateProvince?: string;
+
+  @ApiPropertyOptional({ description: 'For per-customer coupon limits when not signed in' })
+  @IsOptional()
+  @IsEmail()
+  customerEmail?: string;
 }
 
 export class VerifyPaymentDto {

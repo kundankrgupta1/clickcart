@@ -1,0 +1,125 @@
+# API contracts
+
+Conventions, unchanged from the existing API:
+- Base path `/api/v1`.
+- Responses are wrapped as `{ success, data, timestamp }`.
+- Errors return `{ success: false, statusCode, message }`, where `message` is a string or a list.
+- Customer routes use a customer JWT (`Authorization: Bearer`). Admin routes use an admin JWT plus `@CentralAdminOnly()`.
+- OpenAPI is served by Swagger. Each new route has an `@ApiOperation`.
+
+This file lists only routes added or changed since 2026-12-30. Everything else is unchanged.
+
+## Phase 0 changes
+
+### `POST /orders/:orderNumber/verify-payment` (changed: now requires a customer token)
+
+| | |
+|---|---|
+| Auth | Customer JWT. The order must belong to the caller, or the response is **404** (not 403, so order numbers cannot be probed). |
+| Body | `{ payload: { razorpayOrderId, razorpayPaymentId, razorpaySignature } }` from Razorpay Checkout. In sandbox mode only: `{ payload: { sandboxVerified: 'true', razorpayOrderId } }`. |
+| 200 | The full customer order view; `paymentStatus` is `PAID`. Repeating the call after success returns 200 and changes nothing. |
+| 400 | The signature is invalid or belongs to another order. **The order is not changed.** |
+| 401 | No or invalid token. |
+| 409 | The order was refunded; or the payment arrived after the order expired. In that case the payment is recorded as PAID, the order stays CANCELLED, and a "refund required" history entry is written. |
+
+### `POST /orders/checkout` (behaviour change)
+
+Returns **503** before reserving any stock when payments are unavailable: no Razorpay keys, and the sandbox is not enabled. `paymentIntent.mode` is `live` or `sandbox`. In `live` mode, `clientPayload` holds `keyId`, `razorpayOrderId`, `amount` (paise) and `currency` for Razorpay Checkout.
+
+### `GET /orders/track/:orderNumber` (changed: public view reduced)
+
+No auth. It returns `orderNumber`, `status`, `paymentProvider`, `paymentStatus`, `courierName`, `trackingNumber`, `estimatedDeliveryAt`, `createdAt`, `updatedAt` and `deliveryArea { city, stateProvince }`.
+
+The lists:
+- `items[]`: id, shipmentId, productId, productTitle, sku, variantAttributes, quantity.
+- `statusHistory[]`: id, status, note, location, createdAt.
+- `shipments[]`: number, status, courier, AWB, tracking URL, estimates, dispatchedAt, tracking events, warehouse city and state.
+
+It does **not** return the customer's name, email or phone, the street address or postal code, any prices, the payment reference or the user id.
+
+### `GET /orders/my/:orderNumber` (new)
+
+Customer JWT. Returns the full order (address, amounts, items with prices) to its owner; **404** for anyone else.
+
+### `PATCH /admin/orders/:id/status` (changed: transition rules)
+
+Same body as before. Returns **400** with a readable `message` when the move is not allowed. The rules are in [BUSINESS-RULES.md](BUSINESS-RULES.md) (BR-ORD).
+
+### `POST /customer/gift-cards/issue` (changed: disabled)
+
+Always returns **403**: "Gift card purchase is not available yet…". `POST /customer/gift-cards/redeem` is unchanged.
+
+### `GET /health` and `GET /health/ready` (new)
+
+No auth.
+- `/health`: 200 `{ status: 'ok' }`.
+- `/health/ready`: 200 `{ status: 'ok', checks: { database: 'up' }, latencyMs }`, or 503 `{ status: 'unavailable', checks: { database: 'down' } }` when the database does not answer within 3 s.
+
+## Phase 1 changes
+
+### `GET /products` (changed)
+- New `filters` parameter: JSON such as `{"size":["M","L"],"screenSize":{"min":40,"max":55}}`. Needs `category`. Values within one key are OR, keys are AND. Unknown or non-filterable keys give 400.
+- Only products of enabled business verticals are returned. The same applies to `/products/suggestions`.
+
+### `GET /products/filters?category=&subcategory=` (new)
+Returns `[{ key, label, type, unit?, values?, range?: {min,max} }]`, with only the values present on active products. Returns 404 for an unknown category or one in a switched-off vertical.
+
+### `GET /products/:slug` (changed)
+Returns 404 for archived or draft products, and for products of switched-off verticals.
+
+### `GET /categories`, `GET /categories/:slug` (changed)
+Return only categories of enabled verticals. Each category has `vertical`.
+
+### `POST /cart/items`, `POST /wishlist/toggle`, `POST /orders/checkout` (changed)
+Refuse inactive SKUs, archived products and products of switched-off verticals. Hidden cart and wishlist items are kept and reappear when the vertical is switched on.
+
+### `GET /admin/categories`, `PUT /admin/categories/:id/attributes`, `PUT /admin/categories/subcategories/:id/attributes` (new, central admin)
+Body: `{ attributes: CategoryAttributeField[] }`. Returns 400 with a list of problems, including attributes or choices still used by products.
+
+### `POST /admin/products/variant-combinations` (new, central admin)
+Body: `{ categoryId, subcategoryId?, productId?, values: {axis: [values]}, skuPrefix? }`. Returns `{ combinations: [{ attributes, sku, exists }] }`. Creates nothing; at most 200 combinations.
+
+### Admin product create and update (changed)
+Variants accept `mrpCents`, `barcode` and `weightGrams`. Price must be above 0, and MRP must be at least the price. Duplicate SKU, barcode or combination gives 409. Creating a product, or moving one into a category of a switched-off vertical, gives 400.
+
+### `GET /business/verticals` (new, public)
+`[{ key, name, categoryId, categorySlug, categoryName }]` for enabled verticals, in menu order.
+
+### `GET /admin/business-settings`, `PUT /admin/business-settings` (new, central admin)
+PUT body: `{ enabledVerticals: string[] (at least 1), completeOnboarding?: boolean }`. Returns each vertical with `enabled`, its category and product counts, plus `onboardingCompletedAt`.
+
+## Merchandising and storefront pages (Phase 2)
+
+### `GET /storefront/pages/:slug?preview=` (new, public)
+`{ page, sections, preview }`. Each section arrives already resolved (`products`, `tiles`, `collections`, `banners` or `campaigns`), and a section with nothing to show is left out. 404 when the page is a draft, outside its dates, has no visible sections, or belongs to a switched-off vertical. A valid preview token (30 minutes, from the admin) shows drafts and ignores dates; switched-off sections stay hidden.
+
+### `GET /collections/:slug?preview=` (new, public)
+`{ collection, products }`. 404 when not published, outside its dates or empty.
+
+### Admin (new, central admin; 401 without a token)
+- `GET/POST /admin/collections`, `GET/PUT/DELETE /admin/collections/:id`, `POST /admin/collections/preview` (products for an unsaved rule), `POST /admin/collections/:id/preview-link`. Delete gives 409 while a section uses the collection.
+- `GET /admin/storefront/options` (brands, collections, campaigns, verticals for the pickers).
+- `GET /admin/storefront/pages`, `POST /admin/storefront/pages` (campaigns only), `GET/PUT /admin/storefront/pages/:id`, `DELETE /admin/storefront/pages/:id` (campaigns only), `POST /admin/storefront/pages/:id/preview-link`.
+- `POST /admin/storefront/pages/:id/sections`, `PUT /admin/storefront/pages/:id/sections/order`, `PUT/DELETE /admin/storefront/sections/:id`. A link must point at a category, subcategory, brand, collection, filtered listing, product, campaign or vertical that exists; anything else gives 400.
+
+## Pricing, promotions and GST (Phase 3)
+
+### `POST /orders/quote` (new, guest or customer)
+Body: `{ items: [{ variantId, quantity }], couponCode?, postalCode?, stateProvince?, customerEmail? }`. Returns `{ items, coupon, offers, totals, delivery, notForSale }`. `coupon.status` is NONE, APPLIED or REJECTED (with a message). `totals` holds gross, automatic and coupon discounts, items net, shipping, shipping discount, shipping payable, the GST included, and the total. Prices come only from the database. Without a valid PIN code there is no shipping and no supplying warehouse.
+
+### `POST /orders/checkout` (changed)
+New optional fields: `couponCode` (a code that cannot be used fails the order with 400 and the reason) and `expectedTotalCents` (if the server total differs, 409 with the new total). Pricing runs again inside the order transaction, with limited promotions locked.
+
+### `GET /promotions/product/:idOrSlug` (new, public)
+Live automatic offers for a product, and each SKU's price with its best offer at quantity 1. Coupon codes are never listed. 404 for an inactive product or a switched-off vertical.
+
+### `GET /tax/states` (new, public)
+States and union territories with GST state codes.
+
+### Admin (new, central admin; 401 without a token)
+- Promotions: `GET/POST /admin/promotions`, `GET/PUT/DELETE /admin/promotions/:id`. Delete gives 409 once used; a used promotion cannot change its type, code or kind of benefit.
+- GST registrations: `GET/POST /admin/tax/registrations`, `PUT /admin/tax/registrations/:id` (the GSTIN cannot change). `PUT /admin/warehouses/:id/gst-registration` `{ gstRegistrationId | null }`: the registration must be active and in the warehouse's state.
+- HSN master: `GET/POST /admin/tax/hsn`, `PUT /admin/tax/hsn/:code`.
+- Tax rules: `GET/POST /admin/tax/rules` (POST creates a DRAFT), `PUT /admin/tax/rules/:id` (drafts only), `POST /admin/tax/rules/:id/verify` `{ verifiedByName, notificationRef, confirmChecked: true }` (409 if it overlaps a verified rule with the same priority), `POST /admin/tax/rules/:id/end` `{ effectiveTo }` (earlier only), `POST /admin/tax/rules/:id/retire`, `GET /admin/tax/rules/:id/audit`. Rules are never deleted.
+- `GET /admin/tax/coverage`: what still uses the provisional rate today.
+- Product create and update accept `hsnCode` (must exist and be active; omitted on update keeps the current one). Variants accept `hsnCode` with `hsnOverrideReason`.

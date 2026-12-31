@@ -1,0 +1,114 @@
+# Test plan
+
+Levels:
+- **Unit:** jest, in-memory fakes, no database.
+- **Integration:** real PostgreSQL. None exist yet; they need a disposable test database (see the note at the end).
+- **E2E:** storefront, admin and WMS against a running API. None exist yet.
+- **Live check:** a manual or scripted call against the running dev API that writes no data.
+
+Run the unit tests with `cd apps/api && npx jest`. On low-memory machines, set `NODE_OPTIONS=--max-old-space-size=1536`.
+
+## Current results (2026-12-30)
+
+12 suites, **126 tests, all passing** (23 before Phase 0, 46 after migrations, 80 after Phase 1, 92 after Phase 2).
+
+| Suite | Tests | Covers |
+|---|---|---|
+| `products/products.service.spec.ts` | existing | product service |
+| `fulfillment/fulfillment.spec.ts` | existing | shipment planner, stock service |
+| `payments/payment-gateway.registry.spec.ts` | 8 | Gateway modes: unavailable without keys; never sandbox in production; sandbox only with an explicit confirmation for the same order. Live mode: valid signature; a signature from another order rejected; bad or short signature and missing fields rejected; sandbox flag rejected. |
+| `orders/order-transitions.spec.ts` | 6 | Forward and skip moves; same status; backward rejected; final statuses; cancel before dispatch only; unpaid orders cannot be fulfilled. |
+| `health/migration-status.spec.ts` | 4 | Pending list; all applied; no migrations table yet; wrong path reported instead of looking applied. |
+| `taxation/gst-inclusive.spec.ts` | 10 | Inclusive GST back-calculation; discount allocated before tax (largest remainder); totals add up to what is paid; zero and rounding cases. |
+| `products/catalogue-rules.spec.ts` | 18 | Attribute definitions (keys, duplicates, choices, units, variant options); filterable defaults; specification values; variants (duplicate SKU, combination in any key order, bad values, prices, MRP, barcodes); effective MRP; combination generator (cartesian product, existing marked, unique SKUs, 200 limit); filter parser; listing attributes. |
+| `business/business-settings.spec.ts` | 6 | Vertical mapping; all on by default; a switched-off vertical hides products (404) and blocks catalogue management; save order, who and when; first onboarding time kept; empty or unknown choice refused with nothing saved. |
+| `merchandising/merchandising.spec.ts` | 12 | Live only when published and inside its dates; web addresses from names; a preview link opens only its own page and only for 30 minutes; tampered or missing tokens refused; automatic rules keep known conditions and refuse impossible price ranges; each layout keeps only its own settings and asks for what it needs; banner destinations checked; banners with a missing or empty destination dropped, and the section with them; sponsored sections carry the sponsor name; no product section without products, no brand spotlight without a brand. |
+| `taxation/gst-engine.spec.ts` | 20 | GSTIN shape and check character (independent check); state names and aliases; UTGST only where there is no legislature; inclusive back-calculation; exclusive; odd paisa; cess; nil-rated, exempt and non-GST; price band on both bases and at the boundary; verified and dated rules only; priority and ties; conflicts; rule field checks; a full line (CGST and SGST, IGST, provisional reasons, unknown components); Indian dates. |
+| `promotions/promotion-engine.spec.ts` | 14 | One automatic offer per item; priority ties; draft, paused, future, expired and used-up offers ignored; fixed per unit; shared maximum; ₹1 floor; scope by product, category, subcategory and brand; coupon in any letter case; no stacking unless combinable; reasons a coupon is refused; excess moved to other items; capped percentage; free shipping once; rounded-down percentages; settings checks. |
+| `orders/payment-safety.spec.ts` | 6 | verifyPayment: other customer gets 404 and nothing changes; failed check passes the order reference and leaves PENDING; PAID once, repeat is a no-op. Expiry: an old unpaid order is cancelled, stock released, history written; recent and paid orders untouched; TTL 0 turns it off. |
+
+Live checks run on 2026-12-30 against the dev API (no data written):
+
+| Check | Result |
+|---|---|
+| `POST /orders/ORD-X/verify-payment` without token | 401 |
+| `GET /orders/my/ORD-X` without token | 401 |
+| `POST /customer/gift-cards/issue` without token | 401 (the 403 path is unit-level only: no test customer was created) |
+| Public tracking of a real order | No email, phone or street address in the response |
+| Admin: DELIVERED → ORDER_PLACED | 400; order still DELIVERED |
+| `/health`, `/health/ready` | 200, database up |
+
+Live checks on 2026-12-30 for Phase 1 and verticals:
+
+| Check | Result |
+|---|---|
+| `GET /products/filters?category=clothing` | Size, colour, fit and other list attributes, with only the values in use |
+| `GET /products?category=clothing&filters={"fit":["Slim"]}`, `{"size":["M"]}`, size plus colour | Lists narrow as expected |
+| `filters={"fabric":[...]}` (free-text attribute) | 400 "not a filter for this listing" |
+| `filters=bad` | 400 |
+| `POST /admin/products/variant-combinations`, `GET /admin/categories`, `GET /admin/business-settings` without token | 401 |
+| In-use check of the attribute editor (read-only SQL) | 40 clothing products use size, 20 use M |
+| Books switched off directly in `business_settings` for about 1 minute, then restored | Categories, verticals, listing (140 of 160), category page, product page, filters (404), suggestions and add-to-cart (404) all hide Books |
+| Database diff against the pre-verticals backup | Only the new `business_settings` row and the migration record |
+
+**Not yet verified:**
+- Admin screens in a browser: Category Attributes, Generate variants, Business Settings, onboarding. These are type-checked only, because signing in to admin needs the owner.
+- The storefront filter sidebar in a browser.
+- Razorpay Checkout in the browser with real test keys. That needs Razorpay test-mode keys; the code path is type-checked only.
+- The expiry job releasing real stock in PostgreSQL. Unit-tested with fakes only.
+
+## Mandatory scenarios (master §33): coverage
+
+| # | Scenario | Status |
+|---|---|---|
+| 10 | Warehouse-specific stock | Unit (existing fulfilment spec) |
+| 12 | Expired reservation release | Unit (fakes) |
+| 13, 14, 15 | Nearest warehouse without stock, alternative warehouse, split fulfilment | Unit (existing fulfilment spec) |
+| 27 | Invalid payment verification | Unit |
+| 29 | Unauthorised warehouse access | Not tested. The guard exists. |
+| 30 | Invalid order status transition | Unit and live check |
+| 1–9, 11, 16–26, 28, 31–35 | | Not started; built with their phases |
+
+## Needed before integration tests
+
+A disposable PostgreSQL database for tests (for example, the `docker-compose.yml` Postgres service with a `clickcart_test` database) and a test data-source that runs migrations, never `synchronize`, against it. This arrives with migrations in Phase 1.
+
+## Phase 2 live checks (2026-12-30, dev API, no data written)
+
+| Check | Result |
+|---|---|
+| `/storefront/pages/fashion` | 200: tiles (5), New arrivals (12), Top rated (12), Under ₹999 (1). No Best sellers: no fashion sales yet. Only clothing products. |
+| `/storefront/pages/electronics` | 200, with a Best sellers grid from the one real paid order |
+| Draft home page, unknown page, missing campaign | 404 |
+| Forged preview token on the draft home page | 404 |
+| `/collections/new-arrivals`; unknown collection | 200; 404 |
+| Admin collections, pages and options without a token | 401 |
+| Admin and storefront screens | Type-checked only. Not browser-tested. |
+
+## Phase 3 checks (2026-12-31)
+
+**Database integration run** (the scratchpad script `p3/pricing-integration.ts`, kept outside the repo). It runs inside one transaction that is always rolled back. It uses the real warehouse BOM-01 and a real SKU, plus test rows for a registration, HSN code, verified rule, automatic offer and coupon. 14 of 14 checks passed:
+- the automatic offer and a combinable coupon applied, and the net price is right;
+- the verified 12% rule was used;
+- the same state gave CGST plus SGST, and another state gave IGST only;
+- an unknown state kept the total but left the components unknown;
+- taxable value plus tax equals the net price;
+- the GSTIN was recorded;
+- a used-up coupon was refused, and a paused offer was ignored;
+- no HSN code gave the provisional rate with reason NO_HSN;
+- after the run, nothing was left in the database.
+
+**Live checks** against the dev API:
+
+| Check | Result |
+|---|---|
+| `POST /orders/quote`, unknown coupon | 200, coupon REJECTED "This coupon code is not valid." |
+| `POST /orders/quote` with PIN 110001 | 200. GST of ₹30,493.22 included in ₹1,99,900 (provisional 18%), deliverable. |
+| `GET /promotions/product/:slug` | 200 with no offers. Unknown product: 404. |
+| `GET /tax/states`, readiness | 200, 200 |
+| Admin tax, rules and promotions without a token | 401 |
+| `migration:generate` after the migration | Only the known noise |
+
+**Not tested:**
+- Placing a real order with a coupon. That needs a signed-in customer and a payment. The same pricing code is covered by the integration run, but the order-writing part (snapshot columns, redemption rows, 409 on a changed total) has not been run.
+- The admin and storefront screens. They are type-checked only, not browser-tested.

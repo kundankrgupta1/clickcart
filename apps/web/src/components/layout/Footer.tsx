@@ -6,8 +6,10 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Globe, Lock, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { buildLoginHref } from '@/lib/auth-redirect';
+import { useDepartments } from '@/lib/departments';
 
 export function Footer() {
+  const departments = useDepartments();
   const router = useRouter();
   const pathname = usePathname();
   const { user, token } = useAuth();
@@ -60,20 +62,22 @@ export function Footer() {
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-brand-ink">Shop</h4>
             <ul className="mt-3 space-y-2 text-sm text-brand-muted">
-              <li><Link href="/products?category=electronics" className="hover:text-brand-ink">Electronics</Link></li>
-              <li><Link href="/products?category=clothing" className="hover:text-brand-ink">Clothing</Link></li>
-              <li><Link href="/products?category=shoes" className="hover:text-brand-ink">Shoes</Link></li>
-              <li><Link href="/products?category=bags" className="hover:text-brand-ink">Bags</Link></li>
+              {departments.slice(0, 3).map((d) => (
+                <li key={d.slug}><Link href={d.href} className="hover:text-brand-ink">{d.name}</Link></li>
+              ))}
             </ul>
           </div>
           <div>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-brand-ink">More Categories</h4>
-            <ul className="mt-3 space-y-2 text-sm text-brand-muted">
-              <li><Link href="/products?category=cosmetics" className="hover:text-brand-ink">Cosmetics</Link></li>
-              <li><Link href="/products?category=home-kitchen" className="hover:text-brand-ink">Home &amp; Kitchen</Link></li>
-              <li><Link href="/products?category=toys" className="hover:text-brand-ink">Toys</Link></li>
-              <li><Link href="/products?category=books" className="hover:text-brand-ink">Books</Link></li>
-            </ul>
+            {departments.length > 3 && (
+              <>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-brand-ink">More Categories</h4>
+                <ul className="mt-3 space-y-2 text-sm text-brand-muted">
+                  {departments.slice(3).map((d) => (
+                    <li key={d.slug}><Link href={d.href} className="hover:text-brand-ink">{d.name}</Link></li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-brand-ink">Customer Care</h4>

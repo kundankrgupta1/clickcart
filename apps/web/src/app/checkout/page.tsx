@@ -9,18 +9,27 @@ import { useAuth } from '@/context/AuthContext';
 import {
   createCheckoutOrder,
   fetchCustomerAddresses,
+  fetchGstStates,
   verifyOrderPayment,
 } from '@/lib/api-client';
+import { CouponField, QuoteSummary, useCartQuote, useCouponCode } from '@/components/checkout/CartQuote';
 import { UserAddress } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/primitives';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
+import { PINCODE_REGEX, usePincode } from '@/context/PincodeContext';
+import { ShipmentPreview } from '@/components/delivery/ShipmentPreview';
+import { useCartDeliveryEstimate } from '@/components/delivery/useCartDeliveryEstimate';
+import { openRazorpayCheckout, PaymentDismissedError } from '@/lib/razorpay';
+
+type PendingPayment = Awaited<ReturnType<typeof createCheckoutOrder>>;
 
 function CheckoutContent() {
   const router = useRouter();
   const { items, subtotalCents, clearCart } = useCart();
   const { format } = useCurrency();
   const { user, token } = useAuth();
+  const { pincode: savedPincode, setPincode: saveGlobalPincode } = usePincode();
 
   const [savedAddresses, setSavedAddresses] = useState<UserAddress[]>([]);
   const [email, setEmail] = useState(user?.email || '');
@@ -29,10 +38,12 @@ function CheckoutContent() {
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [stateProvince, setStateProvince] = useState('');
-  const [postalCode, setPostalCode] = useState('');
+  const [postalCode, setPostalCode] = useState(savedPincode ?? '');
   const [countryCode, setCountryCode] = useState('IN');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Order already placed (stock reserved) but not yet paid: "Pay" reopens payment for it.
+  const [pending, setPending] = useState<PendingPayment | null>(null);
 
   const applySavedAddress = (addr: UserAddress) => {
     setFullName(addr.fullName);
@@ -40,7 +51,7 @@ function CheckoutContent() {
     setAddressLine1(addr.addressLine2 ? `${addr.addressLine1}, ${addr.addressLine2}` : addr.addressLine1);
     setCity(addr.city);
     setStateProvince(addr.stateProvince);
-    setPostalCode(addr.postalCode || '');
+    setPostalCode(addr.postalCode || savedPincode || '');
     setCountryCode(addr.countryCode || 'IN');
   };
 
@@ -57,46 +68,115 @@ function CheckoutContent() {
       .catch(() => {});
   }, [token]);
 
-  const shippingCents = subtotalCents >= 149900 || subtotalCents === 0 ? 0 : 9900;
-  const taxCents = Math.round(subtotalCents * 0.18);
-  const totalCents = subtotalCents + shippingCents + taxCents;
+  // Prefill from the global PIN once it loads from storage.
+  useEffect(() => {
+    if (savedPincode && !postalCode) setPostalCode(savedPincode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedPincode]);
+
+  const pinValid = PINCODE_REGEX.test(postalCode.trim());
+  const delivery = useCartDeliveryEstimate(items, pinValid ? postalCode.trim() : null);
+  const deliverable = Boolean(delivery.estimate?.deliverable);
+
+  // Keep the header badge / product pages in step with the address being shipped to.
+  useEffect(() => {
+    if (pinValid && postalCode.trim() !== savedPincode) saveGlobalPincode(postalCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinValid, postalCode]);
+
+  const shippingCents = deliverable ? delivery.estimate!.shippingChargeCents : null;
+
+  // States with their GST codes: the delivery state decides CGST and SGST or IGST.
+  const [states, setStates] = useState<Array<{ code: string; name: string }>>([]);
+  useEffect(() => {
+    fetchGstStates().then(setStates).catch(() => setStates([]));
+  }, []);
+  const stateKnown = !states.length || states.some((s) => s.name === stateProvince);
+
+  // Priced by the server (master §10): offers, coupon and shipping. Listed prices include GST.
+  const [couponCode, setCouponCode] = useCouponCode();
+  const priced = useCartQuote(items, { couponCode, postalCode: pinValid ? postalCode.trim() : null, stateProvince, token });
+  const quote = priced.quote;
+  const couponBlocked = quote?.coupon.status === 'REJECTED';
+  const totalCents = quote ? quote.totals.totalCents : subtotalCents + (shippingCents ?? 0);
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (items.length === 0) return;
+    if (!pinValid) {
+      setError('Enter a valid 6-digit PIN code for delivery.');
+      return;
+    }
+    if (!deliverable) {
+      setError(delivery.estimate?.message || 'Some items cannot be delivered to this PIN code.');
+      return;
+    }
+    if (!pending && couponBlocked) {
+      setError('Remove the coupon that cannot be used, or enter another one.');
+      return;
+    }
+    if (!pending && !stateKnown) {
+      setError('Choose your state from the list.');
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
 
     try {
-      const { order } = await createCheckoutOrder(
-        {
-          customerEmail: email,
-          customerName: fullName,
-          shippingAddress: {
-            fullName,
-            phone,
-            addressLine1,
-            city,
-            stateProvince,
-            postalCode: postalCode || undefined,
-            countryCode,
+      const placed =
+        pending ??
+        (await createCheckoutOrder(
+          {
+            customerEmail: email,
+            customerName: fullName,
+            shippingAddress: {
+              fullName,
+              phone,
+              addressLine1,
+              city,
+              stateProvince,
+              postalCode: postalCode.trim(),
+              countryCode,
+            },
+            paymentProvider: 'RAZORPAY',
+            currency: 'INR',
+            items: items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+            couponCode: quote?.coupon.status === 'APPLIED' ? quote.coupon.code : undefined,
+            // The server refuses the order if its total differs from what the customer reviewed.
+            expectedTotalCents: quote?.totals.totalCents,
           },
-          paymentProvider: 'RAZORPAY',
-          currency: 'INR',
-          items: items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
-        },
-        token,
-      );
+          token,
+        ));
+      setPending(placed);
+      const { order, paymentIntent } = placed;
+      const p = paymentIntent.clientPayload;
 
-      await verifyOrderPayment(order.orderNumber, {
-        sandboxVerified: 'true',
-      });
+      const proof =
+        paymentIntent.mode === 'live'
+          ? await openRazorpayCheckout({
+              keyId: String(p.keyId),
+              razorpayOrderId: String(p.razorpayOrderId),
+              amount: Number(p.amount),
+              currency: String(p.currency),
+              orderNumber: order.orderNumber,
+              customer: { name: fullName, email, phone },
+            })
+          : // Sandbox (test environments only; the API refuses this in production).
+            { sandboxVerified: 'true', razorpayOrderId: String(p.razorpayOrderId) };
+
+      await verifyOrderPayment(order.orderNumber, { ...proof }, token);
 
       clearCart();
       router.push(`/orders/${order.orderNumber}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete checkout.');
+      if (err instanceof PaymentDismissedError) {
+        setError('Payment was not completed. Your items are held for 30 minutes: press Pay to try again.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to complete checkout.');
+        // Prices or offers may have changed: show the current total.
+        if (!pending) priced.refresh();
+      }
       setSubmitting(false);
     }
   };
@@ -218,28 +298,56 @@ function CheckoutContent() {
                 <label htmlFor="chk-state" className="block text-xs font-semibold text-brand-muted">
                   State *
                 </label>
-                <input
-                  id="chk-state"
-                  type="text"
-                  required
-                  autoComplete="address-level1"
-                  value={stateProvince}
-                  onChange={(e) => setStateProvince(e.target.value)}
-                  className="mt-1 h-11 w-full rounded-lg border border-brand-border px-3 text-sm"
-                />
+                {states.length ? (
+                  <select
+                    id="chk-state"
+                    required
+                    autoComplete="address-level1"
+                    value={stateKnown ? stateProvince : ''}
+                    aria-invalid={!stateKnown}
+                    onChange={(e) => setStateProvince(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-lg border border-brand-border bg-white px-3 text-sm"
+                  >
+                    <option value="">{stateProvince && !stateKnown ? `Choose (saved: ${stateProvince})` : 'Choose your state'}</option>
+                    {states.map((st) => (
+                      <option key={st.code} value={st.name}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="chk-state"
+                    type="text"
+                    required
+                    autoComplete="address-level1"
+                    value={stateProvince}
+                    onChange={(e) => setStateProvince(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-lg border border-brand-border px-3 text-sm"
+                  />
+                )}
               </div>
               <div>
                 <label htmlFor="chk-zip" className="block text-xs font-semibold text-brand-muted">
-                  PIN Code (Optional)
+                  PIN Code *
                 </label>
                 <input
                   id="chk-zip"
                   type="text"
+                  inputMode="numeric"
+                  required
+                  pattern="[1-9][0-9]{5}"
+                  maxLength={6}
                   autoComplete="postal-code"
                   value={postalCode}
-                  onChange={(e) => setPostalCode(e.target.value)}
-                  className="mt-1 h-11 w-full rounded-lg border border-brand-border px-3 text-sm"
+                  aria-invalid={postalCode.length > 0 && !pinValid}
+                  aria-describedby="chk-zip-hint"
+                  onChange={(e) => setPostalCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="tabular-nums mt-1 h-11 w-full rounded-lg border border-brand-border px-3 text-sm"
                 />
+                <p id="chk-zip-hint" className="mt-1 text-[11px] text-brand-muted">
+                  Used to route your order to the nearest warehouse.
+                </p>
               </div>
               <div>
                 <label htmlFor="chk-country" className="block text-xs font-semibold text-brand-muted">
@@ -295,41 +403,47 @@ function CheckoutContent() {
                     </p>
                     <p className="text-xs text-brand-muted">{item.sku}</p>
                   </div>
-                  <span className="tabular-nums font-semibold text-brand-ink">
-                    {format(item.unitPriceCents * item.quantity)}
-                  </span>
+                  {(() => {
+                    const q = quote?.items.find((x) => x.variantId === item.variantId);
+                    if (!q || q.discountCents === 0) {
+                      return <span className="tabular-nums font-semibold text-brand-ink">{format(item.unitPriceCents * item.quantity)}</span>;
+                    }
+                    return (
+                      <span className="tabular-nums text-right">
+                        <span className="block font-semibold text-brand-ink">{format(q.netCents)}</span>
+                        <span className="block text-xs text-slate-400 line-through">{format(q.grossCents)}</span>
+                      </span>
+                    );
+                  })()}
                 </li>
               ))}
             </ul>
 
-            <dl className="mt-4 space-y-2 border-t border-brand-border pt-4 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-brand-muted">Subtotal</dt>
-                <dd className="tabular-nums font-semibold">{format(subtotalCents)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-brand-muted">Shipping</dt>
-                <dd className="tabular-nums font-semibold">
-                  {shippingCents === 0 ? 'Complimentary' : format(shippingCents)}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-brand-muted">GST (18%)</dt>
-                <dd className="tabular-nums font-semibold">{format(taxCents)}</dd>
-              </div>
-              <div className="flex justify-between border-t border-brand-border pt-3 text-base font-extrabold text-brand-ink">
-                <dt>Total Due (INR)</dt>
-                <dd className="tabular-nums">{format(totalCents)}</dd>
-              </div>
-            </dl>
+            <div className="mt-4 border-t border-brand-border pt-4">
+              <h3 className="mb-2 text-sm font-bold text-brand-ink">Delivery</h3>
+              {pinValid ? (
+                <ShipmentPreview {...delivery} />
+              ) : (
+                <p className="text-xs text-brand-muted">Enter your PIN code to see delivery dates.</p>
+              )}
+            </div>
+
+            <div className="mt-4 space-y-4 border-t border-brand-border pt-4">
+              {!pending && <CouponField code={couponCode} onChange={setCouponCode} quote={quote} />}
+              <QuoteSummary quote={quote} fallbackSubtotalCents={subtotalCents} shippingLabel="—" />
+            </div>
 
             <Button
               type="submit"
               size="lg"
-              disabled={submitting || items.length === 0}
+              disabled={submitting || (!pending && (items.length === 0 || !deliverable || delivery.loading || priced.loading || !quote || couponBlocked))}
               className="mt-6 w-full"
             >
-              {submitting ? 'Authorizing Razorpay...' : `Pay ${format(totalCents)}`}
+              {submitting
+                ? 'Processing payment...'
+                : pending
+                  ? `Pay ${format(pending.order.totalCents)}${pending.paymentIntent.mode === 'sandbox' ? ' (test payment)' : ''}`
+                  : `Pay ${format(totalCents)}`}
             </Button>
 
             <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-brand-muted">

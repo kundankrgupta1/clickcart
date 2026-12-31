@@ -18,7 +18,14 @@ async function bootstrap() {
     .map((o) => o.trim())
     .filter(Boolean);
   const origins = Array.from(
-    new Set(['http://localhost:3000', 'http://localhost:3001', ...configuredOrigins]),
+    new Set([
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002', // admin (next dev -p 3002)
+      'http://localhost:3003', // web storefront (next dev -p 3003)
+      'http://localhost:3004', // warehouse WMS (next dev -p 3004)
+      ...configuredOrigins,
+    ]),
   );
 
   app.enableCors({

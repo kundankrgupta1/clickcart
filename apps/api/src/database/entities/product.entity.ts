@@ -8,7 +8,9 @@ import {
   OneToMany,
   JoinColumn,
 } from 'typeorm';
+import { HsnCode } from './tax-rule.entity';
 import { APlusBlock, ProductStatus } from './enums';
+import { numericTransformer } from './numeric.transformer';
 import { Category } from './category.entity';
 import { Subcategory } from './subcategory.entity';
 import { ProductImage } from './product-image.entity';
@@ -80,6 +82,14 @@ export class Product {
   @Column({ name: 'warranty_summary', type: 'varchar', length: 200, nullable: true })
   warrantySummary: string | null;
 
+  /** HSN code used for GST (FR-TAX-001). NULL until an admin assigns one. */
+  @Column({ name: 'hsn_code', type: 'varchar', length: 8, nullable: true })
+  hsnCode: string | null;
+
+  @ManyToOne(() => HsnCode, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'hsn_code', foreignKeyConstraintName: 'fk_products_hsn' })
+  hsn?: HsnCode | null;
+
   @Column({ name: 'avg_rating', type: 'numeric', precision: 3, scale: 2, default: 0 })
   avgRating: string;
 
@@ -88,6 +98,32 @@ export class Product {
 
   @Column({ name: 'is_featured', type: 'boolean', default: false })
   isFeatured: boolean;
+
+  // ---- Shipping profile (used for chargeable weight, COD and dispatch TAT) ----
+
+  /** Packed dead weight in grams. */
+  @Column({ name: 'dead_weight_grams', type: 'int', default: 500 })
+  deadWeightGrams: number;
+
+  @Column({ name: 'length_cm', type: 'numeric', precision: 7, scale: 2, default: 20, transformer: numericTransformer })
+  lengthCm: number;
+
+  @Column({ name: 'breadth_cm', type: 'numeric', precision: 7, scale: 2, default: 15, transformer: numericTransformer })
+  breadthCm: number;
+
+  @Column({ name: 'height_cm', type: 'numeric', precision: 7, scale: 2, default: 5, transformer: numericTransformer })
+  heightCm: number;
+
+  @Column({ name: 'is_fragile', type: 'boolean', default: false })
+  isFragile: boolean;
+
+  /** Product-level COD switch. COD is offered only if this AND the courier allow it. */
+  @Column({ name: 'cod_allowed', type: 'boolean', default: true })
+  codAllowed: boolean;
+
+  /** Warehouse handling/packing buffer added on top of courier transit days. */
+  @Column({ name: 'min_prep_days', type: 'int', default: 1 })
+  minPrepDays: number;
 
   @OneToMany(() => ProductImage, (img) => img.product, { cascade: true })
   images: ProductImage[];

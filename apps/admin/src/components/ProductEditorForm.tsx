@@ -6,6 +6,8 @@ import { Layers, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react';
 import {
   createAdminProduct,
   fetchCategories,
+  fetchHsnCodes,
+  HsnView,
   updateAdminProduct,
   uploadImageToApi,
 } from '@/lib/api-client';
@@ -13,15 +15,35 @@ import { useAdminAuth } from '@/context/AuthContext';
 import { Category, Product, Subcategory } from '@/lib/types';
 import { Badge, Card } from '@/components/ui/primitives';
 import { Button } from '@/components/ui/button';
+import { VariantGenerator } from '@/components/VariantGenerator';
 
 interface DraftVariant {
   id?: string;
   sku: string;
   attributes: Record<string, string>;
   priceDollars: string;
+  /** Per-SKU MRP (₹); empty = use the product MRP. */
+  mrpDollars: string;
+  barcode: string;
+  weightGrams: string;
+  isActive: boolean;
   stockQuantity: number;
   lowStockThreshold: number;
 }
+
+const newVariant = (sku: string, attributes: Record<string, string>, priceDollars: string): DraftVariant => ({
+  sku,
+  attributes,
+  priceDollars,
+  mrpDollars: '',
+  barcode: '',
+  weightGrams: '',
+  isActive: true,
+  stockQuantity: 0,
+  lowStockThreshold: 10,
+});
+
+const toPaise = (rupees: string) => (rupees.trim() === '' ? null : Math.round(Number(rupees) * 100));
 
 export function ProductEditorForm({ initialProduct }: { initialProduct?: Product }) {
   const router = useRouter();
@@ -54,9 +76,26 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
   const [warrantySummary, setWarrantySummary] = useState(
     initialProduct?.warrantySummary || '1 Year Manufacturer Warranty',
   );
+  // FR-TAX-001: HSN code from the HSN master (GST & Tax). Empty = provisional GST until set.
+  const [hsnCode, setHsnCode] = useState(initialProduct?.hsnCode ?? '');
+  const [hsnCodes, setHsnCodes] = useState<HsnView[]>([]);
+  useEffect(() => {
+    if (token) fetchHsnCodes(token).then(setHsnCodes).catch(() => setHsnCodes([]));
+  }, [token]);
 
-  const [specs, setSpecs] = useState<Record<string, string | number | boolean>>(
-    (initialProduct?.specifications as Record<string, string | number | boolean>) || {},
+  const [shipping, setShipping] = useState({
+    deadWeightGrams: initialProduct?.deadWeightGrams ?? 500,
+    lengthCm: initialProduct?.lengthCm ?? 20,
+    breadthCm: initialProduct?.breadthCm ?? 15,
+    heightCm: initialProduct?.heightCm ?? 5,
+    isFragile: initialProduct?.isFragile ?? false,
+    codAllowed: initialProduct?.codAllowed ?? true,
+    minPrepDays: initialProduct?.minPrepDays ?? 1,
+  });
+  const volumetricKg = (Number(shipping.lengthCm) * Number(shipping.breadthCm) * Number(shipping.heightCm)) / 5000;
+  const chargeableKg = Math.max(Number(shipping.deadWeightGrams) / 1000, volumetricKg);
+  const [specs, setSpecs] = useState<Record<string, string | number | boolean | string[]>>(
+    (initialProduct?.specifications as Record<string, string | number | boolean | string[]>) || {},
   );
   const [highlightsText, setHighlightsText] = useState(
     initialProduct?.highlights?.length
@@ -76,18 +115,14 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
           sku: v.sku,
           attributes: v.attributes || {},
           priceDollars: (v.priceCents / 100).toFixed(2),
+          mrpDollars: v.mrpCents != null ? (v.mrpCents / 100).toFixed(2) : '',
+          barcode: v.barcode ?? '',
+          weightGrams: v.weightGrams != null ? String(v.weightGrams) : '',
+          isActive: v.isActive !== false,
           stockQuantity: v.stockQuantity,
           lowStockThreshold: v.lowStockThreshold,
         }))
-      : [
-          {
-            sku: 'SKU-NEW-001',
-            attributes: {},
-            priceDollars: '2499.00',
-            stockQuantity: 25,
-            lowStockThreshold: 10,
-          },
-        ],
+      : [newVariant('SKU-NEW-001', {}, '2499.00')],
   );
 
   const [images, setImages] = useState<
@@ -104,6 +139,8 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  /** FR-BIZ-001: the product's category belongs to a vertical that is switched off. */
+  const [verticalOff, setVerticalOff] = useState(false);
 
   const resetVariantsForSchema = (
     slugPrefix: string,
@@ -118,20 +155,18 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
       }
     }
     const prefix = slugPrefix.slice(0, 4).toUpperCase() || 'GEN';
-    setVariants([
-      {
-        sku: `${prefix}-${Math.floor(100 + Math.random() * 900)}-01`,
-        attributes: defaultAttrs,
-        priceDollars: priceVal || '2499.00',
-        stockQuantity: 25,
-        lowStockThreshold: 10,
-      },
-    ]);
+    setVariants([newVariant(`${prefix}-${Math.floor(100 + Math.random() * 900)}-01`, defaultAttrs, priceVal || '2499.00')]);
   };
 
   useEffect(() => {
     fetchCategories()
       .then((cats) => {
+        // Only enabled verticals are listed. An existing product in a switched-off vertical keeps
+        // its own category so it can still be edited or archived (the API allows that, not moves in).
+        if (initialProduct && !cats.some((c) => c.id === initialProduct.categoryId) && initialProduct.category) {
+          setVerticalOff(true);
+          cats = [...cats, { ...initialProduct.category, subcategories: initialProduct.subcategory ? [initialProduct.subcategory] : [] }];
+        }
         setCategories(cats);
         if (!initialProduct && cats.length > 0 && !selectedCategoryId) {
           const firstCat = cats[0];
@@ -167,16 +202,16 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
   );
 
   const activeSchema = useMemo(
-    () => activeSubcategory?.attributeSchema || activeCategory?.attributeSchema || [],
+    () => (activeSubcategory?.attributeSchema?.length ? activeSubcategory.attributeSchema : activeCategory?.attributeSchema) || [],
     [activeSubcategory, activeCategory],
   );
 
   const specFields = useMemo(
-    () => activeSchema.filter((f) => !f.variantAxis),
+    () => activeSchema.filter((f) => !f.variantAxis && f.active !== false),
     [activeSchema],
   );
   const variantAxes = useMemo(
-    () => activeSchema.filter((f) => f.variantAxis),
+    () => activeSchema.filter((f) => f.variantAxis && f.active !== false),
     [activeSchema],
   );
 
@@ -210,13 +245,7 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
       .toUpperCase();
     setVariants((prev) => [
       ...prev,
-      {
-        sku: `${prefix}-${Math.floor(100 + Math.random() * 900)}-0${prev.length + 1}`,
-        attributes: defaultAttrs,
-        priceDollars: basePriceDollars || '2499.00',
-        stockQuantity: 15,
-        lowStockThreshold: 10,
-      },
+      newVariant(`${prefix}-${Math.floor(100 + Math.random() * 900)}-0${prev.length + 1}`, defaultAttrs, basePriceDollars || '2499.00'),
     ]);
   };
 
@@ -278,16 +307,26 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
         .filter(Boolean),
       returnPolicyDays,
       warrantySummary,
+      hsnCode: hsnCode || null,
       isFeatured: true,
+      deadWeightGrams: Math.round(Number(shipping.deadWeightGrams)),
+      lengthCm: Number(shipping.lengthCm),
+      breadthCm: Number(shipping.breadthCm),
+      heightCm: Number(shipping.heightCm),
+      isFragile: shipping.isFragile,
+      codAllowed: shipping.codAllowed,
+      minPrepDays: Math.round(Number(shipping.minPrepDays)),
       images: images.map((img, idx) => ({ ...img, sortOrder: idx, isPrimary: idx === 0 })),
       variants: variants.map((v) => ({
         id: v.id,
         sku: v.sku,
         attributes: v.attributes,
         priceCents: Math.round(Number(v.priceDollars) * 100),
-        stockQuantity: Number(v.stockQuantity),
+        mrpCents: toPaise(v.mrpDollars),
+        barcode: v.barcode.trim() || null,
+        weightGrams: v.weightGrams.trim() === '' ? null : Math.round(Number(v.weightGrams)),
         lowStockThreshold: Number(v.lowStockThreshold),
-        isActive: true,
+        isActive: v.isActive,
       })),
     };
 
@@ -313,13 +352,9 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
   return (
     <div className="space-y-6">
       <div>
-        <Badge variant="accent">Flipkart / Amazon Subcategory Rules</Badge>
         <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-brand-ink">
           {isEdit ? `Edit Product: ${initialProduct?.title}` : 'Create New Product & Bulk SKUs'}
         </h1>
-        <p className="mt-1 text-sm text-brand-muted">
-          Choose a Category and Subcategory to adapt variant axes and specification fields automatically.
-        </p>
       </div>
 
       {feedback && (
@@ -335,6 +370,12 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
         </div>
       )}
 
+      {verticalOff && (
+        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+          This product's business vertical is switched off, so shoppers cannot see it. You can still edit or archive it
+          here. To sell it again, switch the vertical on in Business Settings.
+        </p>
+      )}
       <form onSubmit={handleSubmit} className="space-y-6">
         <Card className="p-6">
           <h2 className="text-base font-bold text-brand-ink">
@@ -507,7 +548,36 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                       >
                         {field.label} {field.required ? '*' : ''}
                       </label>
-                      {field.type === 'select' ? (
+                      {field.type === 'multiselect' ? (
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          {(field.options || []).map((opt) => {
+                            const cur = specs[field.key];
+                            const list = Array.isArray(cur)
+                              ? cur
+                              : String(cur ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+                            const on = list.includes(opt);
+                            return (
+                              <label
+                                key={opt}
+                                className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${on ? 'border-brand-primary bg-brand-primary/10 text-brand-ink' : 'border-brand-border bg-white text-brand-muted'}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="h-3.5 w-3.5 accent-brand-primary"
+                                  checked={on}
+                                  onChange={() =>
+                                    setSpecs((prev) => ({
+                                      ...prev,
+                                      [field.key]: on ? list.filter((x) => x !== opt) : [...list, opt],
+                                    }))
+                                  }
+                                />
+                                {opt}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : field.type === 'select' ? (
                         <select
                           id={`spec-${field.key}`}
                           required={field.required}
@@ -537,21 +607,27 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                           className="mt-1 w-full rounded-lg border border-brand-border bg-white p-3 text-sm"
                         />
                       ) : (
-                        <input
-                          id={`spec-${field.key}`}
-                          type={field.type === 'number' ? 'number' : 'text'}
-                          required={field.required}
-                          placeholder={field.placeholder}
-                          value={String(specs[field.key] ?? '')}
-                          onChange={(e) =>
-                            setSpecs((prev) => ({
-                              ...prev,
-                              [field.key]:
-                                field.type === 'number' ? Number(e.target.value) : e.target.value,
-                            }))
-                          }
-                          className="mt-1 h-11 w-full rounded-lg border border-brand-border bg-white px-3 text-sm"
-                        />
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            id={`spec-${field.key}`}
+                            type={field.type === 'number' || field.type === 'measurement' ? 'number' : 'text'}
+                            step="any"
+                            required={field.required}
+                            placeholder={field.placeholder}
+                            value={String(specs[field.key] ?? '')}
+                            onChange={(e) =>
+                              setSpecs((prev) => ({
+                                ...prev,
+                                [field.key]:
+                                  (field.type === 'number' || field.type === 'measurement') && e.target.value !== ''
+                                    ? Number(e.target.value)
+                                    : e.target.value,
+                              }))
+                            }
+                            className="h-11 w-full rounded-lg border border-brand-border bg-white px-3 text-sm"
+                          />
+                          {field.unit && <span className="text-xs text-brand-muted">{field.unit}</span>}
+                        </div>
                       )}
                     </>
                   )}
@@ -569,13 +645,33 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                 3. Bulk SKU &amp; Variant Inventory
               </h2>
               <p className="text-xs text-brand-muted">
-                Variant axes automatically match {activeSubcategory?.name || activeCategory?.name || 'category'} rules.
+                Variant axes automatically match {activeSubcategory?.name || activeCategory?.name || 'category'} rules. New SKUs start with 0 units; stock is received by each warehouse in the WMS. Prices are what the customer pays, GST included. A saved SKU cannot be removed here: untick Active to stop selling it.
               </p>
             </div>
-            <Button type="button" size="sm" variant="outline" onClick={addVariantRow}>
-              <Plus className="h-4 w-4" />
-              Add Variant Row
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={addVariantRow}>
+                <Plus className="h-4 w-4" />
+                Add Variant Row
+              </Button>
+              {activeCategory && (
+                <VariantGenerator
+                  key={activeSubcategory?.id || activeCategory.id}
+                  axes={variantAxes}
+                  categoryId={activeCategory.id}
+                  subcategoryId={activeSubcategory?.id}
+                  productId={initialProduct?.id}
+                  defaultPrefix={(activeSubcategory?.slug || activeCategory.slug).replace(/[^a-z0-9]/gi, '').slice(0, 6).toUpperCase()}
+                  existing={variants}
+                  token={token}
+                  onAdd={(rows) =>
+                    setVariants((prev) => [
+                      ...prev,
+                      ...rows.map((c) => newVariant(c.sku, c.attributes, basePriceDollars || '2499.00')),
+                    ])
+                  }
+                />
+              )}
+            </div>
           </div>
 
           <div className="mt-4 overflow-x-auto">
@@ -587,7 +683,11 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                     <th key={ax.key} className="px-3 py-2.5">{ax.label}</th>
                   ))}
                   <th className="px-3 py-2.5">Price (₹)</th>
-                  <th className="px-3 py-2.5">Stock Qty</th>
+                  <th className="px-3 py-2.5" title="Leave empty to use the product MRP">MRP (₹)</th>
+                  <th className="px-3 py-2.5">Barcode</th>
+                  <th className="px-3 py-2.5">Weight (g)</th>
+                  <th className="px-3 py-2.5">Active</th>
+                  <th className="px-3 py-2.5">Stock (all warehouses)</th>
                   <th className="px-3 py-2.5">Alert Threshold</th>
                   <th className="px-3 py-2.5"></th>
                 </tr>
@@ -645,16 +745,64 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                     <td className="px-3 py-2.5">
                       <input
                         type="number"
+                        step="0.01"
                         min={0}
-                        required
-                        value={v.stockQuantity}
+                        placeholder={compareAtDollars || '—'}
+                        value={v.mrpDollars}
                         onChange={(e) => {
                           const next = [...variants];
-                          next[idx].stockQuantity = Number(e.target.value);
+                          next[idx] = { ...next[idx], mrpDollars: e.target.value };
+                          setVariants(next);
+                        }}
+                        className="h-9 w-24 rounded border border-brand-border px-2 tabular-nums"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <input
+                        placeholder="EAN / UPC"
+                        value={v.barcode}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx] = { ...next[idx], barcode: e.target.value };
+                          setVariants(next);
+                        }}
+                        className="h-9 w-32 rounded border border-brand-border px-2 font-mono text-xs"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder={String(shipping.deadWeightGrams)}
+                        value={v.weightGrams}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx] = { ...next[idx], weightGrams: e.target.value };
                           setVariants(next);
                         }}
                         className="h-9 w-20 rounded border border-brand-border px-2 tabular-nums"
                       />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`${v.sku} is on sale`}
+                        checked={v.isActive}
+                        onChange={(e) => {
+                          const next = [...variants];
+                          next[idx] = { ...next[idx], isActive: e.target.checked };
+                          setVariants(next);
+                        }}
+                        className="h-4 w-4 accent-brand-primary"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className="inline-flex h-9 min-w-20 items-center rounded border border-dashed border-brand-border bg-brand-subtle px-2 tabular-nums text-brand-muted"
+                        title="Managed by warehouses in the WMS"
+                      >
+                        {v.id ? v.stockQuantity : 0}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5">
                       <input
@@ -671,7 +819,7 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                       />
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      {variants.length > 1 && (
+                      {variants.length > 1 && !v.id && (
                         <button
                           type="button"
                           onClick={() => setVariants(variants.filter((_, i) => i !== idx))}
@@ -693,10 +841,10 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
           <Card className="p-6">
             <h2 className="flex items-center gap-2 text-base font-bold text-brand-ink">
               <UploadCloud className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-              4. Cloudflare R2 Media Hosting
+              4. Upload Product Media's
             </h2>
             <p className="mt-1 text-xs text-brand-muted">
-              Uploads high-resolution product images directly to Cloudflare R2 (`personal-vault`).
+              Uploads high-resolution product images.
             </p>
             <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-brand-border bg-brand-subtle p-5 text-center hover:border-brand-primary">
               <UploadCloud className="h-6 w-6 text-brand-primary" />
@@ -780,6 +928,102 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                   className="mt-1 h-10 w-full rounded-lg border border-brand-border px-3 text-sm"
                 />
               </div>
+              <div>
+                <label htmlFor="prod-hsn" className="block text-xs font-semibold text-brand-muted">
+                  HSN code (for GST)
+                </label>
+                <select
+                  id="prod-hsn"
+                  value={hsnCode}
+                  onChange={(e) => setHsnCode(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-brand-border bg-white px-3 text-sm"
+                >
+                  <option value="">Not set: provisional GST rate</option>
+                  {hsnCodes
+                    .filter((h) => h.isActive || h.code === hsnCode)
+                    .map((h) => (
+                      <option key={h.code} value={h.code}>
+                        {h.code} · {h.description.slice(0, 70)}
+                        {h.verifiedRuleCount ? '' : ' (no verified rule yet)'}
+                      </option>
+                    ))}
+                </select>
+                <p className="mt-1 text-xs text-brand-muted">Codes are added under GST &amp; Tax.</p>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-brand-ink">6. Shipping Profile</h2>
+              <p className="mt-0.5 text-xs text-brand-muted">
+                Packed size and weight drive courier charges (chargeable weight = max of dead and
+                L×B×H/5000), COD eligibility and the delivery promise.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {(
+                [
+                  ['deadWeightGrams', 'Dead weight (g)', 1],
+                  ['lengthCm', 'Length (cm)', 0.1],
+                  ['breadthCm', 'Breadth (cm)', 0.1],
+                  ['heightCm', 'Height (cm)', 0.1],
+                ] as const
+              ).map(([key, label, step]) => (
+                <div key={key}>
+                  <label htmlFor={`ship-${key}`} className="block text-xs font-semibold text-brand-muted">
+                    {label}
+                  </label>
+                  <input
+                    id={`ship-${key}`}
+                    type="number"
+                    min={step}
+                    step={step}
+                    required
+                    value={shipping[key]}
+                    onChange={(e) => setShipping({ ...shipping, [key]: Number(e.target.value) })}
+                    className="tabular-nums mt-1 h-10 w-full rounded-lg border border-brand-border px-3 text-sm"
+                  />
+                </div>
+              ))}
+            </div>
+            <p className="tabular-nums text-xs text-brand-muted">
+              Volumetric {volumetricKg.toFixed(2)} kg · Chargeable{' '}
+              <strong className="text-brand-ink">{chargeableKg.toFixed(2)} kg</strong>
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="ship-prep" className="block text-xs font-semibold text-brand-muted">
+                  Warehouse prep (days)
+                </label>
+                <input
+                  id="ship-prep"
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={shipping.minPrepDays}
+                  onChange={(e) => setShipping({ ...shipping, minPrepDays: Number(e.target.value) })}
+                  className="tabular-nums mt-1 h-10 w-full rounded-lg border border-brand-border px-3 text-sm"
+                />
+              </div>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm font-medium text-brand-ink">
+                <input
+                  type="checkbox"
+                  checked={shipping.codAllowed}
+                  onChange={(e) => setShipping({ ...shipping, codAllowed: e.target.checked })}
+                  className="h-4 w-4 accent-brand-primary"
+                />
+                Allow COD
+              </label>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm font-medium text-brand-ink">
+                <input
+                  type="checkbox"
+                  checked={shipping.isFragile}
+                  onChange={(e) => setShipping({ ...shipping, isFragile: e.target.checked })}
+                  className="h-4 w-4 accent-brand-primary"
+                />
+                Fragile
+              </label>
             </div>
           </Card>
         </div>

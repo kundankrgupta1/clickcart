@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -29,6 +30,7 @@ import {
   UpdateCustomerProfileDto,
   UpsertAddressDto,
 } from './dto/customer.dto';
+import { BusinessSettingsService } from '../business/business-settings.service';
 
 @Injectable()
 export class CustomerService {
@@ -50,6 +52,7 @@ export class CustomerService {
     private readonly productsRepo: Repository<Product>,
     @InjectRepository(WishlistItem)
     private readonly wishlistRepo: Repository<WishlistItem>,
+    private readonly business: BusinessSettingsService,
   ) {}
 
   private async getActiveUserOrThrow(userId: string): Promise<User> {
@@ -82,7 +85,6 @@ export class CustomerService {
         email: user.email,
         fullName: user.fullName,
         phone: user.phone,
-        role: user.role,
         createdAt: user.createdAt,
       },
       stats: {
@@ -116,7 +118,6 @@ export class CustomerService {
       email: saved.email,
       fullName: saved.fullName,
       phone: saved.phone,
-      role: saved.role,
     };
   }
 
@@ -410,33 +411,13 @@ export class CustomerService {
     return this.listGiftCards(userId);
   }
 
-  async issueGiftCard(userId: string, dto: IssueGiftCardDto) {
+  /**
+   * FR-CUS-001: buying a gift card needs a paid purchase flow, which does not exist yet.
+   * Until it does, customers cannot create gift-card value; redeeming existing codes still works.
+   */
+  async issueGiftCard(userId: string, _dto: IssueGiftCardDto): Promise<never> {
     await this.getActiveUserOrThrow(userId);
-    const randomCode = `CC-GIFT-${Math.random().toString(36).substring(2, 6).toUpperCase()}-${Math.random()
-      .toString(36)
-      .substring(2, 6)
-      .toUpperCase()}`;
-    const amountCents = dto.amountInr * 100;
-    const expiresAt = new Date();
-    expiresAt.setFullYear(expiresAt.getFullYear() + 1);
-
-    const autoRedeem = dto.autoRedeem ?? true;
-    const card = await this.giftCardsRepo.save(
-      this.giftCardsRepo.create({
-        code: randomCode,
-        originalAmountCents: amountCents,
-        balanceCents: amountCents,
-        currency: 'INR',
-        note: dto.note?.trim() || 'Clickcart E-Gift Card',
-        redeemedByUserId: autoRedeem ? userId : null,
-        redeemedAt: autoRedeem ? new Date() : null,
-        expiresAt,
-        isActive: true,
-      }),
-    );
-
-    const wallet = await this.listGiftCards(userId);
-    return { issuedCard: card, ...wallet };
+    throw new ForbiddenException('Gift card purchase is not available yet. You can still redeem a gift card code you received.');
   }
 
   // -------------------- BUY AGAIN (LAST 3 ORDERS ONLY) --------------------
@@ -480,7 +461,8 @@ export class CustomerService {
     }
 
     const products = await this.productsRepo.find({
-      where: { id: In(productIds), status: ProductStatus.ACTIVE },
+      // FR-BIZ-001: only products of enabled business verticals.
+      where: { id: In(productIds), status: ProductStatus.ACTIVE, categoryId: In(await this.business.enabledCategoryIds()) },
       relations: ['category', 'images', 'variants'],
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
@@ -525,6 +507,7 @@ export class CustomerService {
 
   async getRecentActivities(userId: string) {
     await this.getActiveUserOrThrow(userId);
+    const visible = new Set(await this.business.enabledCategoryIds());
     const rows = await this.activityRepo.find({
       where: { userId },
       relations: [
@@ -538,7 +521,7 @@ export class CustomerService {
     });
 
     return rows
-      .filter((r) => r.product && r.product.status === ProductStatus.ACTIVE)
+      .filter((r) => r.product && r.product.status === ProductStatus.ACTIVE && visible.has(r.product.categoryId))
       .map((r) => ({
         id: r.id,
         visitCount: r.visitCount,

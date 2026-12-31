@@ -1,17 +1,23 @@
 import {
   AuthUser,
   BuyAgainItem,
+  CartDeliveryEstimate,
   Category,
   CustomerProfileSummary,
+  DeliveryCheckResult,
   GiftCardWallet,
   HeroBanner,
   Order,
+  PublicOrderTracking,
   PaymentMethodType,
   Product,
   RecentActivityItem,
   SearchSuggestion,
   UserAddress,
   UserPaymentMethod,
+  FilterFacet,
+  StorefrontPageData,
+  CollectionPageData,
 } from './types';
 
 export const API_BASE_URL =
@@ -81,6 +87,8 @@ export async function fetchProducts(params: {
   sort?: string;
   page?: number;
   limit?: number;
+  /** Attribute filters as JSON, e.g. {"size":["M"],"screenSize":{"min":40}}. Needs a category. */
+  filters?: string;
 }): Promise<{ items: Product[]; total: number; totalPages: number }> {
   const search = new URLSearchParams();
   if (params.q) search.set('q', params.q);
@@ -95,6 +103,7 @@ export async function fetchProducts(params: {
   if (params.sort) search.set('sort', params.sort);
   if (params.page !== undefined) search.set('page', String(params.page));
   if (params.limit !== undefined) search.set('limit', String(params.limit));
+  if (params.filters) search.set('filters', params.filters);
 
   try {
     const data = await apiFetch<{
@@ -108,6 +117,58 @@ export async function fetchProducts(params: {
     };
   } catch {
     return { items: [], total: 0, totalPages: 1 };
+  }
+}
+
+export interface EnabledVertical {
+  key: string;
+  name: string;
+  categoryId: string;
+  categorySlug: string;
+  categoryName: string;
+}
+
+/** FR-BIZ-001: the business verticals the store sells, in menu order. */
+export async function fetchEnabledVerticals(): Promise<EnabledVertical[]> {
+  try {
+    return await apiFetch<EnabledVertical[]>('/api/v1/business/verticals');
+  } catch {
+    return [];
+  }
+}
+
+/** found: the data; missing: the API said 404; error: the API could not be reached. */
+export type Lookup<T> = { status: 'found'; data: T } | { status: 'missing' } | { status: 'error' };
+
+async function lookup<T>(path: string): Promise<Lookup<T>> {
+  try {
+    const res = await fetch(`${API_BASE_URL}${path}`, { cache: 'no-store' });
+    if (res.status === 404) return { status: 'missing' };
+    if (!res.ok) return { status: 'error' };
+    const json = (await res.json()) as { data: T };
+    return { status: 'found', data: json.data };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+const previewQuery = (preview?: string) => (preview ? `?preview=${encodeURIComponent(preview)}` : '');
+
+/** A landing page: 'home', a vertical key (fashion, electronics, ...) or a campaign slug. */
+export const fetchStorefrontPage = (slug: string, preview?: string) =>
+  lookup<StorefrontPageData>(`/api/v1/storefront/pages/${encodeURIComponent(slug)}${previewQuery(preview)}`);
+
+export const fetchCollectionPage = (slug: string, preview?: string) =>
+  lookup<CollectionPageData>(`/api/v1/collections/${encodeURIComponent(slug)}${previewQuery(preview)}`);
+
+/** Attribute filters for a category listing, with only the values its products have. */
+export async function fetchListingFilters(category: string, subcategory?: string): Promise<FilterFacet[]> {
+  const search = new URLSearchParams({ category });
+  if (subcategory) search.set('subcategory', subcategory);
+  try {
+    return await apiFetch<FilterFacet[]>(`/api/v1/products/filters?${search.toString()}`);
+  } catch {
+    return [];
   }
 }
 
@@ -183,6 +244,9 @@ export async function createCheckoutOrder(
     currency: string;
     guestToken?: string;
     items: Array<{ variantId: string; quantity: number }>;
+    couponCode?: string;
+    /** Total the customer reviewed; the order is refused (409) if the server total differs. */
+    expectedTotalCents?: number;
   },
   token?: string | null,
 ) {
@@ -207,16 +271,27 @@ export async function createCheckoutOrder(
 export async function verifyOrderPayment(
   orderNumber: string,
   payload: Record<string, string>,
+  token?: string | null,
 ) {
-  return apiFetch<Order>(`/api/v1/orders/${encodeURIComponent(orderNumber)}/verify-payment`, {
-    method: 'POST',
-    body: JSON.stringify({ payload }),
-  });
+  return apiFetch<Order>(
+    `/api/v1/orders/${encodeURIComponent(orderNumber)}/verify-payment`,
+    { method: 'POST', body: JSON.stringify({ payload }) },
+    token,
+  );
 }
 
-export async function trackOrderByNumber(orderNumber: string): Promise<Order | null> {
+export async function trackOrderByNumber(orderNumber: string): Promise<PublicOrderTracking | null> {
   try {
-    return await apiFetch<Order>(`/api/v1/orders/track/${encodeURIComponent(orderNumber)}`);
+    return await apiFetch<PublicOrderTracking>(`/api/v1/orders/track/${encodeURIComponent(orderNumber)}`);
+  } catch {
+    return null;
+  }
+}
+
+/** Full order, only for its signed-in owner (null for anyone else). */
+export async function fetchMyOrder(orderNumber: string, token: string): Promise<Order | null> {
+  try {
+    return await apiFetch<Order>(`/api/v1/orders/my/${encodeURIComponent(orderNumber)}`, {}, token);
   } catch {
     return null;
   }
@@ -434,17 +509,6 @@ export async function redeemCustomerGiftCard(
   );
 }
 
-export async function issueCustomerGiftCard(
-  payload: { amountInr: number; note?: string; autoRedeem?: boolean },
-  token: string,
-): Promise<GiftCardWallet & { issuedCard: GiftCardWallet['cards'][number] }> {
-  return apiFetch<GiftCardWallet & { issuedCard: GiftCardWallet['cards'][number] }>(
-    '/api/v1/customer/gift-cards/issue',
-    { method: 'POST', body: JSON.stringify(payload) },
-    token,
-  );
-}
-
 export async function fetchBuyAgainSuggestions(token: string): Promise<BuyAgainItem[]> {
   return apiFetch<BuyAgainItem[]>('/api/v1/customer/buy-again', {}, token);
 }
@@ -468,3 +532,89 @@ export async function recordProductVisit(productId: string, token: string): Prom
 export async function clearRecentActivitiesApi(token: string): Promise<void> {
   await apiFetch('/api/v1/customer/activity', { method: 'DELETE' }, token);
 }
+
+// ---------------------------------------------------------------- delivery & serviceability
+
+export async function checkDelivery(payload: {
+  productId: string;
+  variantId?: string;
+  deliveryPincode: string;
+  quantity?: number;
+}): Promise<DeliveryCheckResult> {
+  return apiFetch<DeliveryCheckResult>('/api/v1/delivery/check', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function estimateCartDelivery(payload: {
+  deliveryPincode: string;
+  items: Array<{ variantId: string; quantity: number }>;
+}): Promise<CartDeliveryEstimate> {
+  return apiFetch<CartDeliveryEstimate>('/api/v1/cart/estimate-delivery', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// ---------------------------------------------------------------- pricing quote and offers (master §10, §11)
+
+export interface CartQuoteItem {
+  variantId: string;
+  quantity: number;
+  unitPriceCents: number;
+  mrpCents: number | null;
+  grossCents: number;
+  discountCents: number;
+  netCents: number;
+  taxCents: number;
+  offerLabel: string | null;
+  discountPercent: number | null;
+}
+
+export type CouponResult =
+  | { status: 'NONE' }
+  | { status: 'APPLIED'; code: string; label: string; discountCents: number; shippingDiscountCents: number }
+  | { status: 'REJECTED'; code: string; message: string };
+
+export interface CartQuote {
+  items: CartQuoteItem[];
+  coupon: CouponResult;
+  offers: Array<{ label: string; kind: 'AUTOMATIC' | 'COUPON'; code: string | null; discountCents: number }>;
+  totals: {
+    grossCents: number;
+    automaticDiscountCents: number;
+    couponDiscountCents: number;
+    discountCents: number;
+    itemsNetCents: number;
+    shippingCents: number;
+    shippingDiscountCents: number;
+    shippingPayableCents: number;
+    taxCents: number;
+    totalCents: number;
+  };
+  delivery: { deliverable: boolean; message: string; pincode: string } | null;
+  notForSale: string[];
+}
+
+/** The server's price for the cart: offers, coupon, shipping and the GST included. */
+export const fetchCartQuote = (
+  body: { items: Array<{ variantId: string; quantity: number }>; couponCode?: string; postalCode?: string; stateProvince?: string },
+  token?: string | null,
+) => apiFetch<CartQuote>('/api/v1/orders/quote', { method: 'POST', body: JSON.stringify(body) }, token);
+
+export interface ProductOffers {
+  productId: string;
+  offers: Array<{ id: string; label: string; benefit: 'PERCENT' | 'FIXED' | 'FREE_SHIPPING'; percentBps: number | null; amountCents: number | null; maxDiscountCents: number | null; minOrderCents: number | null; endsAt: string | null }>;
+  variants: Array<{ variantId: string; priceCents: number; offerPriceCents: number | null; offerLabel: string | null }>;
+}
+
+export async function fetchProductOffers(productId: string): Promise<ProductOffers | null> {
+  try {
+    return await apiFetch<ProductOffers>(`/api/v1/promotions/product/${productId}`);
+  } catch {
+    return null;
+  }
+}
+
+export const fetchGstStates = () => apiFetch<Array<{ code: string; name: string }>>('/api/v1/tax/states');

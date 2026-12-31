@@ -6,25 +6,25 @@ import { DataSource } from 'typeorm';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import * as entities from './entities';
 import {
-  Category,
   InventoryChangeType,
   InventoryLog,
   Product,
   ProductImage,
   ProductStatus,
   ProductVariant,
-  Subcategory,
 } from './entities';
-import { CORE_CATEGORIES } from '../modules/categories/category-schemas';
+import { syncCoreCategories } from '../modules/categories/sync-core-categories';
 import { CLOTHING_AND_ELECTRONICS_PRODUCTS } from './catalog/clothing-electronics';
-import { COSMETICS_TOYS_SHOES_PRODUCTS } from './catalog/cosmetics-toys-shoes';
-import { BAGS_HOME_BOOKS_PRODUCTS } from './catalog/bags-home-books';
+import { COSMETICS_PRODUCTS } from './catalog/cosmetics';
+import { HOME_BOOKS_PRODUCTS } from './catalog/home-books';
 import { SeedProductDef } from './catalog/types';
+import { MIGRATION_OPTIONS } from './db-options';
+import { pendingMigrations } from '../modules/health/migration-status';
 
 const ALL_REAL_PRODUCTS: SeedProductDef[] = [
   ...CLOTHING_AND_ELECTRONICS_PRODUCTS,
-  ...COSMETICS_TOYS_SHOES_PRODUCTS,
-  ...BAGS_HOME_BOOKS_PRODUCTS,
+  ...COSMETICS_PRODUCTS,
+  ...HOME_BOOKS_PRODUCTS,
 ];
 
 function loadEnv() {
@@ -343,59 +343,32 @@ async function run() {
           database: process.env.DB_NAME || 'ecom_db',
           ssl,
           entities: Object.values(entities).filter((e) => typeof e === 'function'),
-          synchronize: true,
+          ...MIGRATION_OPTIONS, // schema comes from migrations, never synchronize
         }
       : {
           type: 'postgres',
           url: process.env.DATABASE_URL,
           ssl,
           entities: Object.values(entities).filter((e) => typeof e === 'function'),
-          synchronize: true,
+          ...MIGRATION_OPTIONS, // schema comes from migrations, never synchronize
         },
   );
 
   await dataSource.initialize();
+
+  const pending = await pendingMigrations(dataSource);
+
+  if (pending.length) {
+
+    throw new Error(`Run "npm run migration:run" first. Pending: ${pending.join(', ')}`);
+
+  }
   console.log(`Connected to PostgreSQL (${process.env.DB_NAME}). Preparing ${ALL_REAL_PRODUCTS.length} real products...`);
 
-  const categoryRepo = dataSource.getRepository(Category);
-  const subcategoryRepo = dataSource.getRepository(Subcategory);
-  const categoryBySlug = new Map<string, Category>();
-  const subcategoryBySlug = new Map<string, Subcategory>();
-
-  for (const def of CORE_CATEGORIES) {
-    let cat = await categoryRepo.findOne({ where: { slug: def.slug } });
-    if (!cat) {
-      cat = await categoryRepo.save(
-        categoryRepo.create({
-          name: def.name,
-          slug: def.slug,
-          description: def.description,
-          iconName: def.iconName,
-          displayOrder: def.displayOrder,
-          attributeSchema: def.attributeSchema,
-          isActive: true,
-        }),
-      );
-    }
-    categoryBySlug.set(cat.slug, cat);
-
-    for (const subDef of def.subcategories) {
-      let sub = await subcategoryRepo.findOne({ where: { slug: subDef.slug } });
-      if (!sub) {
-        sub = await subcategoryRepo.save(
-          subcategoryRepo.create({
-            categoryId: cat.id,
-            name: subDef.name,
-            slug: subDef.slug,
-            description: subDef.description,
-            displayOrder: subDef.displayOrder,
-            attributeSchema: subDef.attributeSchema,
-            isActive: true,
-          }),
-        );
-      }
-      subcategoryBySlug.set(sub.slug, sub);
-    }
+  const { categoryBySlug, subcategoryBySlug, retiredCategorySlugs, archivedProducts } =
+    await syncCoreCategories(dataSource.manager);
+  if (retiredCategorySlugs.length) {
+    console.log(`Deactivated retired categories: ${retiredCategorySlugs.join(', ')} (${archivedProducts} products archived).`);
   }
 
   console.log('Collecting verified product photography & syncing assets to Cloudflare R2...');

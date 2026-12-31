@@ -10,13 +10,16 @@
     "dev:api": "npm run start:dev --workspace=apps/api",
     "dev:web": "npm run dev --workspace=apps/web",
     "dev:admin": "npm run dev --workspace=apps/admin",
+    "dev:wms": "npm run dev --workspace=apps/wms",
     "build:api": "npm run build --workspace=apps/api",
     "build:web": "npm run build --workspace=apps/web",
     "build:admin": "npm run build --workspace=apps/admin",
-    "build": "npm run build:api && npm run build:web && npm run build:admin",
+    "build:wms": "npm run build --workspace=apps/wms",
+    "build": "npm run build:api && npm run build:web && npm run build:admin && npm run build:wms",
     "test:api": "npm run test --workspace=apps/api",
     "lint:web": "npm run lint --workspace=apps/web",
     "lint:admin": "npm run lint --workspace=apps/admin",
+    "lint:wms": "npm run lint --workspace=apps/wms",
     "seed": "npm run seed --workspace=apps/api"
   }
 }

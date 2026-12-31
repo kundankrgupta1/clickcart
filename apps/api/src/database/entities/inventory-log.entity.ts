@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import { InventoryChangeType } from './enums';
 import { ProductVariant } from './product-variant.entity';
+import { Admin } from './admin.entity';
 
 @Entity('inventory_logs')
 export class InventoryLog {
@@ -20,6 +21,10 @@ export class InventoryLog {
   @ManyToOne(() => ProductVariant, (variant) => variant.inventoryLogs, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'variant_id' })
   variant: ProductVariant;
+
+  /** Warehouse whose stock changed. Null for legacy, variant-level-only changes. */
+  @Column({ name: 'warehouse_id', type: 'uuid', nullable: true })
+  warehouseId: string | null;
 
   @Column({ name: 'change_type', type: 'enum', enum: InventoryChangeType })
   changeType: InventoryChangeType;
@@ -36,8 +41,13 @@ export class InventoryLog {
   @Column({ type: 'varchar', length: 255, nullable: true })
   reason: string | null;
 
-  @Column({ name: 'actor_user_id', type: 'uuid', nullable: true })
-  actorUserId: string | null;
+  /** Admin / warehouse employee who made the change. NULL for system moves (checkout, courier webhook). */
+  @Column({ name: 'actor_admin_id', type: 'uuid', nullable: true })
+  actorAdminId: string | null;
+
+  @ManyToOne(() => Admin, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'actor_admin_id', foreignKeyConstraintName: 'fk_inventory_logs_actor_admin' })
+  actorAdmin: Admin | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

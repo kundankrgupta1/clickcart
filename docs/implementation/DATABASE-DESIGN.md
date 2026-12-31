@@ -1,0 +1,57 @@
+# Database design
+
+## Current schema
+
+PostgreSQL 17, 25 tables, defined by the TypeORM entities in `apps/api/src/database/entities/`. The live schema matches the entities exactly; a TypeORM schema dry run on 2026-12-28 found no differences.
+
+Money is stored as integer paise in `*_cents` columns (₹1 = 100). The name `cents` is historical; the meaning is INR paise.
+
+Key relationships:
+
+```text
+categories 1─* subcategories
+categories 1─* products ─* product_variants (sku unique) ─* warehouse_inventory *─1 warehouses
+products   1─* product_images, product_reviews, product_questions
+orders     1─* order_items, order_shipments (one per warehouse parcel), order_status_history
+order_shipments 1─* order_items
+inventory_logs: every stock movement (variant, warehouse, delta, reason, actor admin)
+admins: staff; warehouse roles carry warehouse_id (CHECK)
+users 1─* user_addresses, user_payment_methods, user_gift_cards (redeemed), wishlist_items, carts
+```
+
+## Schema management (since 2026-12-30, NFR-DB-001)
+
+The schema changes **only** through versioned TypeORM migrations in `apps/api/src/database/migrations/`. `synchronize` is off everywhere: the app, the three seed scripts and `migrate-split-accounts.ts`. `DB_SYNC` is no longer read. Shared settings live in `src/database/db-options.ts`, and `src/database/data-source.ts` is the CLI entry. Applied migrations are recorded in the `typeorm_migrations` table.
+
+| Command (in `apps/api`) | Does |
+|---|---|
+| `npm run migration:show` | Lists applied `[X]` and pending `[ ]` migrations |
+| `npm run migration:run` | Applies pending migrations, each in its own transaction |
+| `npm run migration:revert` | Undoes the latest migration with its `down()` |
+| `npm run migration:generate -- src/database/migrations/<Name>` | Drafts a migration from entity changes. **Read it before running:** remove any DROP you did not intend. |
+
+Safety:
+- The app never runs migrations itself.
+- `/api/v1/health/ready` returns 503 while any migration is pending.
+- In production (`NODE_ENV=production`) the API refuses to start until migrations are applied.
+- Seed scripts stop with a clear message when migrations are pending.
+
+Rules for new migrations: additive first (add a column, backfill, then switch code). Every `down()` either undoes the change or refuses, with a comment saying why. Back up the database before running migrations in production.
+
+**Fresh database:** `npm run migration:run` creates the full schema (baseline), then `npm run seed`.
+
+## Changes by phase
+
+| Phase | Change | Purpose |
+|---|---|---|
+| 0 | **None.** Payment expiry uses the existing `orders.created_at`, `status` and `payment_status`. | |
+| 1 | `1798000000000-Baseline`: creates the 25-table schema on an empty database. On an existing one it only records itself; on a partial one it refuses. `down()` refuses, because it would drop everything. | Starting point for all later migrations. Verified 2026-12-30: running it in a scratch schema gives exactly the live schema (292 columns, 79 constraints, all indexes, 10 enum types), in a transaction that was rolled back. |
+| 1 | `1798630485376-DropLeftoverSearchIndexes`: drops `idx_products_title_trgm` and `idx_products_brand_trgm`. `down()` recreates them. | Leftovers of the removed 25/26-12 search work; no entity declares them. Applied 2026-12-30; revert and re-apply both tested. |
+| 1 | `1798631748853-GstInclusiveOrderSnapshot`: adds `order_items.discount_cents`, `tax_cents`, `tax_rate_bps`, plus `orders.discount_cents` and `orders.prices_include_tax` (default false, so old orders keep their old meaning). | Decision B2: listed prices include GST. Each order stores the GST worked out backwards from what was paid. |
+| 1 | `1798632071814-VariantMrpBarcodeWeight`: adds `product_variants.mrp_cents`, `barcode` and `weight_grams` (all optional). Unique indexes: barcode (partial) and (product_id, attributes). Checks: price > 0, MRP ≥ price, weight > 0. | FR-SKU-002/003: per-SKU MRP, barcode and weight; one SKU per option combination. Existing rows were checked against every rule first. |
+| 1 | `1798633126806-BusinessVerticals`: adds `categories.vertical` (unique when set) and `business_settings` (one row, id = 1, at least one vertical enabled). Backfill: clothing→fashion, electronics, cosmetics→beauty, home-decor, books. Toys, Shoes and Bags stay NULL. All five verticals start enabled, so the storefront is unchanged. | FR-BIZ-001: the existing root categories are the verticals. No new taxonomy. |
+| 2 | `1798635024343-CollectionsAndStorefront`: new tables `collections`, `collection_products`, `storefront_pages`, `storefront_sections`, and enum types `collection_mode`, `publish_status`, `storefront_page_kind`, `storefront_section_layout`. No existing table changes. Seeds four published automatic collections (New arrivals, Best sellers, Top rated, Under ₹999), a draft home page, and a published page for each of the five verticals with their sections. `down()` drops only the new tables and types. | FR-MER-001, FR-STF-001/002. Sections store a small validated config (no HTML or CSS). A sponsored section must name its sponsor (check constraint). Applied 2026-12-30 after a backup. |
+
+| 3 | `1798698645779-PricingTaxPromotions`: new tables `gst_registrations`, `hsn_codes`, `tax_rules`, `tax_rule_audit`, `promotions`, `promotion_redemptions`. New columns: `products.hsn_code`; `product_variants.hsn_code` and `hsn_override_reason`; `warehouses.gst_registration_id`; on `orders`: `coupon_code`, `shipping_discount_cents`, `promotion_snapshot`; on `order_items`: MRP, promotion, coupon share, and the tax snapshot (basis and reason, HSN, rule id, classification, supplier GSTIN and state, place of supply, taxable value, CGST, SGST, UTGST, IGST, cess). Checks: GSTIN matches its state code and PAN; HSN format; rate ranges; non-taxable rules have no rate; a verified rule names its verifier and notification; a SKU HSN override has a reason; promotion shape. Seeds nothing: no tax rates, no HSN codes. Old order rows keep NULLs. All the hand-written keys and checks are also declared on the entities, so `migration:generate` does not propose dropping them. | FR-PRC-001, FR-PRM-001, FR-TAX-001. Applied 2026-12-31 after a backup. |
+
+`migration:generate` also proposes about 11 jsonb `SET DEFAULT` lines and a drop and recreate of `uq_product_variants_combination` (column-order only). Both are noise: remove them from every generated file.

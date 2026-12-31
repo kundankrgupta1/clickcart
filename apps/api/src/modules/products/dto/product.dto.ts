@@ -58,15 +58,44 @@ export class ProductVariantInputDto {
   @IsObject()
   attributes: Record<string, string>;
 
-  @ApiProperty({ example: 149900 })
+  @ApiProperty({ example: 149900, description: 'Selling price in paise, GST included' })
   @IsInt()
-  @Min(0)
+  @Min(1)
   priceCents: number;
 
-  @ApiProperty({ example: 25 })
+  @ApiPropertyOptional({ example: 179900, nullable: true, description: "This SKU's MRP in paise; omit to use the product MRP" })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  mrpCents?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '8901234567890' })
+  @IsOptional()
+  @IsString()
+  barcode?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Packed weight override in grams' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  weightGrams?: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: "HSN code for this SKU only, when it differs from the product's" })
+  @IsOptional()
+  @IsString()
+  hsnCode?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Why this SKU has its own HSN code (required with hsnCode)' })
+  @IsOptional()
+  @IsString()
+  hsnOverrideReason?: string | null;
+
+  /** Ignored: stock is owned by warehouses and received in the WMS. Kept for older clients. */
+  @ApiPropertyOptional({ deprecated: true, description: 'Ignored; stock is managed in the WMS' })
+  @IsOptional()
   @IsInt()
   @Min(0)
-  stockQuantity: number;
+  stockQuantity?: number;
 
   @ApiPropertyOptional({ default: 10 })
   @IsOptional()
@@ -190,6 +219,11 @@ export class CreateProductDto {
   @IsString()
   warrantySummary?: string;
 
+  @ApiPropertyOptional({ nullable: true, example: '6109', description: 'HSN code for GST; must exist in the HSN master. Omit to keep the current one.' })
+  @IsOptional()
+  @IsString()
+  hsnCode?: string | null;
+
   @ApiPropertyOptional({ default: false })
   @IsOptional()
   @IsBoolean()
@@ -201,6 +235,53 @@ export class CreateProductDto {
   @ValidateNested({ each: true })
   @Type(() => ProductImageInputDto)
   images?: ProductImageInputDto[];
+
+  // ---- Shipping profile ----
+
+  @ApiPropertyOptional({ default: 500, description: 'Packed dead weight in grams' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  deadWeightGrams?: number;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.1)
+  @Max(500)
+  lengthCm?: number;
+
+  @ApiPropertyOptional({ default: 15 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.1)
+  @Max(500)
+  breadthCm?: number;
+
+  @ApiPropertyOptional({ default: 5 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.1)
+  @Max(500)
+  heightCm?: number;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isFragile?: boolean;
+
+  @ApiPropertyOptional({ default: true, description: 'Allow Cash on Delivery for this product' })
+  @IsOptional()
+  @IsBoolean()
+  codAllowed?: boolean;
+
+  @ApiPropertyOptional({ default: 1, description: 'Warehouse packing days added to courier ETA' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(30)
+  minPrepDays?: number;
 
   @ApiProperty({ type: [ProductVariantInputDto] })
   @IsArray()
@@ -231,6 +312,13 @@ export class ProductQueryDto {
   @IsOptional()
   @IsString()
   brand?: string;
+
+  @ApiPropertyOptional({
+    description: 'Attribute filters as JSON (needs category): {"fabric":["Cotton"],"size":["M"],"screenSize":{"min":40}}',
+  })
+  @IsOptional()
+  @IsString()
+  filters?: string;
 
   @ApiPropertyOptional({ description: 'Comma-separated product UUIDs' })
   @IsOptional()
@@ -318,4 +406,30 @@ export class CreateQuestionDto {
   @IsString()
   @IsNotEmpty()
   question: string;
+}
+
+/** FR-SKU-001: preview the SKU combinations for chosen option values (nothing is saved). */
+export class VariantCombinationsDto {
+  @ApiProperty()
+  @IsUUID()
+  categoryId: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  subcategoryId?: string;
+
+  @ApiPropertyOptional({ description: 'Existing product, to mark combinations it already has' })
+  @IsOptional()
+  @IsUUID()
+  productId?: string;
+
+  @ApiProperty({ example: { size: ['S', 'M'], color: ['Red', 'Blue'] } })
+  @IsObject()
+  values: Record<string, string[]>;
+
+  @ApiPropertyOptional({ example: 'KURTA' })
+  @IsOptional()
+  @IsString()
+  skuPrefix?: string;
 }

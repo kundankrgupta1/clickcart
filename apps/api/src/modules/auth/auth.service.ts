@@ -7,7 +7,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { User, UserRole } from '../../database/entities';
+import { User } from '../../database/entities';
+import { AuthUserPayload } from '../../common/decorators/current-user.decorator';
 import { LoginDto, RegisterDto } from './dto/auth.dto';
 
 @Injectable()
@@ -31,7 +32,6 @@ export class AuthService {
       passwordHash,
       fullName: dto.fullName.trim(),
       phone: dto.phone ?? null,
-      role: UserRole.CUSTOMER,
     });
     const saved = await this.usersRepo.save(user);
 
@@ -70,10 +70,10 @@ export class AuthService {
   }
 
   private buildAuthResult(user: User) {
-    const payload = {
+    const payload: AuthUserPayload = {
+      accountType: 'user',
       sub: user.id,
       email: user.email,
-      role: user.role,
       fullName: user.fullName,
     };
     return {
@@ -82,7 +82,7 @@ export class AuthService {
         id: user.id,
         email: user.email,
         fullName: user.fullName,
-        role: user.role,
+        accountType: 'user' as const,
         phone: user.phone,
       },
     };

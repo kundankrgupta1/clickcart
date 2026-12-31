@@ -1,17 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import {
-  InventoryChangeType,
-  InventoryLog,
-  ProductVariant,
-} from '../../database/entities';
-import { RestockVariantDto } from './dto/inventory.dto';
+import { Repository } from 'typeorm';
+import { InventoryLog, ProductVariant } from '../../database/entities';
 
 @Injectable()
 export class InventoryService {
   constructor(
-    private readonly dataSource: DataSource,
     @InjectRepository(ProductVariant)
     private readonly variantsRepo: Repository<ProductVariant>,
     @InjectRepository(InventoryLog)
@@ -45,37 +39,6 @@ export class InventoryService {
         categoryName: v.product.category?.name ?? '',
       },
     }));
-  }
-
-  async restockVariant(dto: RestockVariantDto, actorUserId?: string) {
-    return this.dataSource.transaction(async (manager) => {
-      const variant = await manager.findOne(ProductVariant, {
-        where: { id: dto.variantId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!variant) {
-        throw new NotFoundException('Product variant not found');
-      }
-
-      const previousStock = variant.stockQuantity;
-      variant.stockQuantity += dto.addedQuantity;
-      const saved = await manager.save(ProductVariant, variant);
-
-      await manager.save(
-        InventoryLog,
-        manager.create(InventoryLog, {
-          variantId: saved.id,
-          changeType: InventoryChangeType.RESTOCK,
-          delta: dto.addedQuantity,
-          previousStock,
-          newStock: saved.stockQuantity,
-          reason: dto.reason || 'Admin manual restock',
-          actorUserId: actorUserId ?? null,
-        }),
-      );
-
-      return saved;
-    });
   }
 
   async getRecentLogs(limit = 50) {

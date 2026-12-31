@@ -1,0 +1,105 @@
+# Implementation status
+
+Last updated: 2026-12-30. All changes are uncommitted in the working tree.
+
+| Phase | Status |
+|---|---|
+| 0. Safety | **Done**, apart from the items marked unverified in [TEST-PLAN.md](TEST-PLAN.md) |
+| 1. Foundations | **Done:** migrations (NFR-DB-001), GST-inclusive pricing (B2), category attributes, filters, SKU generator, per-SKU MRP, barcode and weight, and business verticals (FR-BIZ-001). Admin screens are not yet browser-tested. |
+| 2. Landing pages and merchandising | **Done:** collections (manual and automatic), storefront pages for home, each vertical and campaigns, built from 10 predefined section layouts, with preview links and publishing. Type-checked and live-checked, not browser-tested. |
+| 3. Pricing and tax foundations | **Done:** central pricing quote, promotions and coupons, GST registrations, HSN master, verified and versioned tax rules with audit, CGST/SGST/UTGST/IGST and cess, and order snapshots. **No tax rates are loaded:** they must come from official notifications, verified by a tax professional (B4). Until then lines use the provisional 18% and are marked as such. Not browser-tested. |
+| 4–9 | Not started |
+
+Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed prices are GST-inclusive: the customer pays the listed price, discounts come off first, and GST is worked out backwards (18% provisional until HSN data, B4; shipping is not in the breakdown). **B3** business verticals are mandatory, built as a lightweight module on the existing root categories.
+
+## Migrations: what changed
+
+- `apps/api/src/database/db-options.ts` (**new**): shared connection and migration settings, `synchronize: false`.
+- `apps/api/src/database/data-source.ts` (**new**): DataSource for the TypeORM CLI.
+- `apps/api/src/database/migrations/` (**new**): `1798000000000-Baseline.ts`, `1798630485376-DropLeftoverSearchIndexes.ts`.
+- `apps/api/src/config/typeorm.config.ts`: uses the migration settings; `DB_SYNC` ignored.
+- `apps/api/src/modules/health/migration-status.ts` (**new**): pending check for readiness, start-up and seeds, plus its spec.
+- `seed.ts`, `seed-real-products.ts`, `seed-warehouses.ts`: no `synchronize`; they stop if migrations are pending.
+- `migrate-split-accounts.ts`: no longer syncs; it prints the plan and asks for a migration.
+- `apps/api/package.json`: `migration:show`, `migration:run`, `migration:revert`, `migration:generate`, `migration:create`.
+- Database: `typeorm_migrations` table added; two leftover indexes dropped. Backup taken first: `clickcart-db-backups/atelier_ecom-2026-12-30T11-35-20-before-first-migrations`.
+
+## Phase 0: what changed
+
+**API (`apps/api/src`)**
+- `modules/payments/payment-gateway.interface.ts`: gateway `mode` (`live`, `sandbox`, `unavailable`); `verifyPayment` takes the expected reference.
+- `modules/payments/razorpay.gateway.ts`: sandbox only with `PAYMENTS_SANDBOX=true` outside production; verification bound to the order, constant-time.
+- `modules/orders/orders.service.ts`: refuse checkout when payments are unavailable; owner-only, idempotent verification with a row lock; public tracking without personal data; `findOrderForCustomer`; admin transition rules; crypto order numbers.
+- `modules/orders/orders.controller.ts`: verification needs a customer token; new `GET /orders/my/:orderNumber`.
+- `modules/orders/order-transitions.ts`: **new**, the transition rules.
+- `modules/orders/unpaid-order-expiry.service.ts`: **new**, the expiry job. Registered in `orders.module.ts`.
+- `modules/customer/customer.service.ts`: gift-card self-issue disabled.
+- `modules/health/*`: **new**. Registered in `app.module.ts`.
+- Tests: `payments/payment-gateway.registry.spec.ts` (rewritten), `orders/order-transitions.spec.ts` and `orders/payment-safety.spec.ts` (new).
+- `.env.example`: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `PAYMENTS_SANDBOX`, `ORDER_PAYMENT_TTL_MINUTES`.
+
+**Storefront (`apps/web/src`)**
+- `lib/razorpay.ts`: **new**. Loads and opens Razorpay Checkout.
+- `app/checkout/page.tsx`: real payment when live; test payment when sandbox; "Pay" again after dismissing without placing a second order.
+- `components/storefront/OrderTrackingClient.tsx`: full details for the signed-in owner, delivery area only for others.
+- `components/profile/ProfilePaymentsAndGiftsTab.tsx`: the free gift-card form is replaced by a "coming soon" note.
+- `lib/api-client.ts`, `lib/types.ts`: `fetchMyOrder`, `PublicOrderTracking`, token on `verifyOrderPayment`; `issueCustomerGiftCard` removed.
+
+**Admin (`apps/admin/src`)**
+- `app/orders/page.tsx`: a refused status change shows the API's reason and keeps the real status. It used to pretend the change had worked.
+
+**Database:** no changes.
+
+## Known limits after Phase 0
+
+- Flat 18% GST is still added on top of prices (C8). Waiting on decisions B2 and B4.
+- No invoices, returns or refunds (C7, C9).
+- No Razorpay webhook. Payments are recorded only through the browser callback.
+- No rate limiting on login (SEC-01).
+- Orders that expire and are then paid need a manual refund in the Razorpay dashboard. They are flagged in order history and in the API log.
+
+## Phase 1: what changed
+
+- **GST-inclusive checkout** (`modules/taxation`): no tax added on top. Each line stores its discount, GST and rate. Old orders keep `prices_include_tax = false` and show "GST was added".
+- **Attributes** (`products/catalogue-rules.ts`): new kind "measurement" (number plus unit). New flags: `filterable` and `active` (retire without losing values). Saving refuses to remove an attribute or a choice that products still use.
+- **Filters** (`products/catalogue-filters.ts`): on product attributes and on variant options. Every key and value is a query parameter, and only filterable attributes of the listing are accepted.
+- **SKUs**: generator preview, which creates nothing. Per-SKU MRP, barcode and weight. One SKU per combination. A saved SKU is never deleted from the editor: untick Active. If it has stock history or orders, the API deactivates it instead of deleting it.
+- **Business verticals** (`modules/business`): `BusinessSettingsService` is the single check, cached for 30 s and cleared on save. Switching a vertical off hides its categories, products, filters, banners, cart and wishlist items, buy-again and recently-viewed entries. It blocks checkout and new products. Nothing is deleted, and turning it back on restores everything. Existing products in a switched-off vertical can still be edited or archived, but not moved into a switched-off vertical.
+- **Fixed on the way:** the public product page now refuses archived products. Adding to the cart checks the product status. A subcategory with an empty attribute list uses its category's list everywhere.
+
+## Known limits after Phase 1
+
+- Admin and storefront screens are type-checked, not browser-tested.
+- The admin products list shows products of switched-off verticals without a marker.
+
+## Phase 2: what changed
+
+- **Collections** (`modules/merchandising`): manual (picked and ordered) or automatic (category, subcategory, brand, price range, new within N days, discounted only, attributes, sort). Optional verticals, image and display dates. Draft or published.
+- **Storefront pages**: home, one page per vertical, and campaigns. Each page is an ordered list of sections in one of 10 layouts: hero slider, full banner, promo cards, category tiles, collection cards, product grid, product carousel, brand spotlight, campaign showcase. Admins pick content; there is no free HTML, CSS or JSON.
+- **Rendering** happens in the API: every section arrives resolved, and anything empty, expired, off or pointing at something missing is left out.
+- **Preview**: signed 30-minute links show drafts and future dates in the real storefront, with a preview bar.
+- **Storefront**: `/fashion`, `/electronics`, `/beauty`, `/home-decor`, `/books`, `/campaigns/[slug]`, `/collections/[slug]`. The header and footer link to the vertical pages. The homepage uses the configured home page once it is published, and the original homepage until then.
+
+## Known limits after Phase 2
+
+- The seeded home page is a draft, so the original homepage still shows until someone publishes it.
+- No personalisation (kept separate, per §9).
+- Admin and storefront screens are type-checked, not browser-tested.
+- Hero slider banners are still managed on their own screen; a hero slider section can use them.
+
+## Phase 3: what changed
+
+- **Pricing** (`modules/promotions/pricing.service.ts`): one server calculation for the cart, the checkout review and the order. Checkout sends the total it showed; if the server total differs, the order is refused (409) and the new total shown.
+- **Promotions:** automatic offers and coupons; percentage, fixed or free shipping; scoped to everything, categories (including subcategories), brands or products; dates, minimum order, maximum discount, total and per-customer limits; deterministic stacking (BR-PRM-001 to 007). Admin > Promotions.
+- **GST:** registrations per state, with a GSTIN check-character test; warehouses linked to the registration of their state; HSN master; rules by HSN with price bands, dates, cess, priority, notification and verifier. Only verified rules are used. Admin > GST & Tax, which has a Readiness tab listing what is still provisional.
+- **Snapshots:** each order line stores MRP, offer, coupon share, HSN, rule, supplier GSTIN and state, place of supply, taxable value and every tax component. Each order stores its coupon, shipping waived and the promotions applied.
+- **Storefront:** the cart and checkout show offers, a coupon field and server totals. Checkout picks the state from the GST list. The product page shows live offers at the price the cart charges. Order details show the coupon and any shipping waived. Card discount percentages now round down.
+
+## Known limits after Phase 3
+
+- Update 2026-12-31: on the owner's instruction (no tax professional review) the Bihar registration, 21 HSN codes and 25 rules were entered and 149 products mapped. See BUSINESS-RULES "Rates entered on the owner's instruction". Still open: no warehouse in Bihar, so the CGST, SGST and IGST split is unknown; 11 active products have no HSN (10 sarees, 1 face wash); clothing priced ₹2,625.01–₹2,950 falls between bands.
+- Scheduled price changes are not separate: use a dated automatic offer.
+- SKU HSN overrides work in the API, but the product editor has only the product-level field.
+- Shipping stays outside the GST breakdown.
+- No GSTIN look-up, e-invoicing, IRN or e-way bill integration. Nothing claims to have one.
+- Placing an order with a coupon has not been run end to end. The admin and storefront screens are not browser-tested.

@@ -1,0 +1,120 @@
+# Business rules
+
+Each rule names the code that enforces it. Add rules here when a phase introduces them.
+
+## Payments
+
+| Id | Rule | Enforced in |
+|---|---|---|
+| BR-PAY-01 | An order becomes PAID only when the gateway proves payment of **that** order: a valid HMAC-SHA256 over `order_id|payment_id`, compared in constant time, where `order_id` equals the order's `paymentReference`. | `payments/razorpay.gateway.ts` `verifyPayment` |
+| BR-PAY-02 | The Razorpay order is created on the server with the server-computed total, so a valid signature also proves the amount and currency. | `orders.service.ts` `createOrder` → `createPaymentIntent` |
+| BR-PAY-03 | A rejected verification changes nothing. A repeated successful one is a no-op. | `orders.service.ts` `verifyPayment` |
+| BR-PAY-04 | Simulated payments need `PAYMENTS_SANDBOX=true`, no Razorpay keys and `NODE_ENV` other than `production`. Otherwise, without keys, checkout is refused before stock is reserved. | `razorpay.gateway.ts` constructor, `createOrder` |
+| BR-PAY-05 | A payment that arrives after the order expired is recorded as PAID, the order stays CANCELLED, a "refund required" history entry is written, and the customer is told the money will be refunded. The refund itself is manual until Phase 8. | `verifyPayment` |
+
+## Orders
+
+| Id | Rule | Enforced in |
+|---|---|---|
+| BR-ORD-01 | Statuses are ordered ORDER_PLACED → PACKED → SHIPPED → OUT_FOR_DELIVERY → DELIVERED. Admin moves go forward only; steps may be skipped, and the shipment cascade fills them in. | `orders/order-transitions.ts` |
+| BR-ORD-02 | DELIVERED and CANCELLED are final. | same |
+| BR-ORD-03 | Cancelling is allowed only from ORDER_PLACED or PACKED, while stock is still reserved. After dispatch it is a return (Phase 8). | same |
+| BR-ORD-04 | Moving forward requires `paymentStatus = PAID`. There is no COD payment method yet. | same |
+| BR-ORD-05 | Setting the same status is allowed, to update the courier or tracking number. | same |
+| BR-ORD-06 | An order still unpaid `ORDER_PAYMENT_TTL_MINUTES` (default 30) after checkout is cancelled, its reserved stock released, a history entry written and the customer emailed. Checked every minute. `0` turns it off. | `orders/unpaid-order-expiry.service.ts` |
+| BR-ORD-07 | Order numbers are `ORD-YYYYMMDD-` plus 7 characters from a 32-letter alphabet (no 0, O, 1 or I), drawn from `crypto.randomInt`. | `orders.service.ts` `generateOrderNumber` |
+
+## Privacy
+
+| Id | Rule | Enforced in |
+|---|---|---|
+| BR-PRV-01 | Public tracking shows status, timeline, parcels, items without prices, and only the delivery city and state. | `orders.service.ts` `trackOrder` |
+| BR-PRV-02 | The full order (address, contact, amounts) is shown only to its signed-in owner. | `findOrderForCustomer` |
+
+## Customer wallet
+
+| Id | Rule | Enforced in |
+|---|---|---|
+| BR-GFT-01 | Customers cannot create gift-card value. Only existing codes can be redeemed. Purchasing gift cards needs a paid flow first. | `customer.service.ts` `issueGiftCard` |
+
+## Stock (existing, unchanged; recorded for reference)
+
+| Id | Rule | Enforced in |
+|---|---|---|
+| BR-STK-01 | `WarehouseStockService` is the only writer of stock quantities. Every change runs in the caller's transaction, with guarded updates and a log row. | `fulfillment/warehouse-stock.service.ts` |
+| BR-STK-02 | `stock_qty ≥ 0`, `reserved_qty ≥ 0`, `reserved_qty ≤ stock_qty`. | Database CHECKs on `warehouse_inventory` |
+| BR-STK-03 | Variant `stock_quantity` and `reserved_quantity` are rollups across warehouses, moved by the same deltas in the same transaction. | `warehouse-stock.service.ts` |
+
+## Pricing and GST (decision B2)
+
+- BR-TAX-001: listed prices include GST. The customer pays the listed price minus any discount, plus shipping.
+- BR-TAX-002: the discount is taken off first (split across lines by value). GST is then worked out backwards from what is paid: taxable = net × 10000 / (10000 + rate).
+- BR-TAX-003: the rate is a provisional 18% until HSN codes are set (B4). Shipping is not in the GST breakdown.
+
+## Catalogue
+
+- BR-CAT-001: an attribute or choice that products use cannot be removed. Retire it (Active off) instead.
+- BR-SKU-001: one SKU per option combination. SKU codes and barcodes are unique.
+- BR-SKU-002: a SKU's own MRP must be at least its price. Without one, the product MRP is shown only when it is not below the SKU price.
+- BR-SKU-003: a SKU with stock, stock history or orders is never deleted, only deactivated.
+
+## Business verticals (FR-BIZ-001)
+
+- BR-BIZ-001: at least one vertical stays enabled.
+- BR-BIZ-002: switching a vertical off hides it everywhere for shoppers and blocks new products in it. It never changes products, SKUs, stock, carts, wishlists or orders.
+- BR-BIZ-003: past orders stay visible to customers and admins whatever the vertical state.
+
+## Merchandising and storefront pages (FR-MER-001, FR-STF-001/002)
+
+- BR-MER-001: a section, banner, tile or collection with nothing eligible to show is not rendered. A page with no visible sections is not shown, and a vertical page falls back to the plain category listing.
+- BR-MER-002: only active products of enabled verticals appear. A vertical page shows only its own vertical's products.
+- BR-MER-003: Best sellers ranks by units in paid, not cancelled orders. A product with no real sales is not listed. No sales counts, trending claims or invented discounts are shown.
+- BR-MER-004: a section is labelled "Sponsored" only when an admin marks it so, and then must name the sponsor. The label is always shown.
+- BR-MER-005: campaigns and sections disappear outside their dates without anyone switching them off.
+- BR-MER-006: a link that no longer resolves (deleted product, switched-off vertical) is dropped from the storefront rather than shown broken.
+
+## Pricing (FR-PRC-001)
+
+- BR-PRC-001: prices come only from the database: the SKU price, its MRP, and promotions. A price sent by the browser is never used.
+- BR-PRC-002: the cart, the checkout review and the order use one calculation. If the total changes between review and payment, the order is refused and the new total shown.
+- BR-PRC-003: every unit keeps at least ₹1 after discounts. Discount percentages round down.
+- BR-PRC-004: each order line stores its MRP, offer, coupon share and tax snapshot, and they never change afterwards.
+
+## Promotions (FR-PRM-001)
+
+The owner confirmed these five rules unchanged on 2026-12-31.
+
+- BR-PRM-001: each item gets at most one automatic offer: the largest discount, then the lower priority number, then the older offer.
+- BR-PRM-002: one coupon per order. By default a coupon skips items that already have an automatic offer. A coupon marked "combinable" applies on the price after the offer.
+- BR-PRM-003: the minimum order is checked on the item total after automatic offers. A maximum discount is shared across the items in proportion to their value.
+- BR-PRM-004: free shipping is applied once, from an automatic offer or a coupon.
+- BR-PRM-005: usage limits count orders that are not cancelled. Expired and cancelled orders free their use. Limited promotions are locked during checkout, so the last use cannot be taken twice.
+- BR-PRM-006: a used promotion keeps its type, code and kind of benefit, and is paused rather than deleted.
+- BR-PRM-007: the product page shows only offers the cart will apply, at the price the cart will charge. Coupon codes are never shown.
+
+## GST (FR-TAX-001)
+
+- BR-TAX-004: a line's rate comes only from a VERIFIED rule for its HSN code (the SKU override first, then the product's), in force on the order's Indian date and matching its price band. Lower priority wins. Two matches on the same priority are ambiguous, so no rule is used.
+- BR-TAX-005: with no usable rule the line uses the provisional 18% and is stored as PROVISIONAL with the reason (NO_HSN, HSN_INACTIVE, NO_VERIFIED_RULE, AMBIGUOUS_RULES). Admin > GST & Tax lists what is still provisional.
+- BR-TAX-006: only an active Regular or Casual-taxable registration is used to charge GST. Composition and SEZ registrations need a tax professional's set-up, so lines from them keep the total but leave the components unknown.
+- BR-TAX-007: the place of supply for goods delivered to a customer is the delivery state. Same state as the supplying registration: CGST plus SGST, or UTGST in Chandigarh, Ladakh, Lakshadweep, Andaman and Nicobar, and Dadra and Nagar Haveli and Daman and Diu. Different state: IGST. An odd paisa goes to CGST.
+- BR-TAX-008: inclusive prices: taxable = paid × 10000 / (10000 + rate + cess). Cess is taken from the tax, and the rest is GST. Exclusive pricing is supported by the engine but not used, because prices include GST (B2).
+- BR-TAX-009: a verified rule is never edited, only ended earlier or retired. A rule must name the verifier and the official notification. Every change is in the rule's audit history.
+- BR-TAX-010: shipping stays outside the GST breakdown until its treatment is confirmed by a tax professional.
+
+### Rates entered on the owner's instruction (2026-12-31)
+
+The brief asks for verified official data checked by a tax professional before rates are used. On 2026-12-31 the owner chose not to wait for a CA and supplied the schedule below. The rules are marked VERIFIED so they are used, and each one records the source truthfully: verifier "Business owner instruction (not reviewed by a tax professional)"; notification "Owner-supplied rate schedule of 2026-12-31; CBIC notification number not recorded". They take effect from 2026-12-31.
+
+| HSN | Goods | Rate |
+|---|---|---|
+| 4901 | Books | Exempt |
+| 6105, 6109, 6203, 6205, 6211 | Polos, T-shirts, jeans and trousers, shirts, kurtas | 5% up to ₹2,500 taxable value per piece; 18% above |
+| 8517, 8471, 8528, 8518 | Phones, laptops and tablets, TVs, audio | 18% |
+| 3303, 3304 | Perfumes; make-up and skin care | 18% |
+| 3401 | Soap | 5% |
+| 9403, 3924, 7323, 7615, 7013, 9617, 8509, 8516 | Furniture, plastic, steel, aluminium and glass household articles, vacuum flasks, mixers, kettles and similar appliances | 18% (owner's Home & Décor rate) |
+
+- Registration: GSTIN 10KAKPK7555Q1ZX, Bihar (10), Regular, active; legal name Manish Kumar, trade name Khushbu Enterprises. The registered address was not supplied and shows a placeholder.
+- No warehouse is linked: all three warehouses are outside Bihar (Bengaluru, Mumbai, Delhi), and a GSTIN covers only its own state. Until a Bihar warehouse is added or the other states are registered, lines get the rate above but the CGST, SGST and IGST split stays unknown (reason NO_GST_REGISTRATION).
+- Open with the owner: sarees (usually fabric headings at a flat rate, not in the schedule) and the Cetaphil liquid face wash have no HSN; inclusive prices from ₹2,625.01 to ₹2,950 fall between the two clothing bands and stay provisional; some kitchen and table articles (7323, 7615, 7013, 9617) may have moved to 5% in the 2025 rate changes and should be checked.

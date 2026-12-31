@@ -9,14 +9,23 @@ import { useCurrency } from '@/context/CurrencyContext';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/primitives';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
+import { usePincode } from '@/context/PincodeContext';
+import { PincodeForm } from '@/components/delivery/PincodeForm';
+import { ShipmentPreview } from '@/components/delivery/ShipmentPreview';
+import { useCartDeliveryEstimate } from '@/components/delivery/useCartDeliveryEstimate';
+import { useAuth } from '@/context/AuthContext';
+import { CouponField, QuoteSummary, useCartQuote, useCouponCode } from '@/components/checkout/CartQuote';
 
 function CartContent() {
   const { items, updateQuantity, removeItem, subtotalCents } = useCart();
   const { format } = useCurrency();
-
-  const shippingCents = subtotalCents >= 149900 || subtotalCents === 0 ? 0 : 9900;
-  const taxCents = Math.round(subtotalCents * 0.18);
-  const totalCents = subtotalCents + shippingCents + taxCents;
+  const { pincode } = usePincode();
+  const delivery = useCartDeliveryEstimate(items, pincode);
+  const { token } = useAuth();
+  const [couponCode, setCouponCode] = useCouponCode();
+  // Priced by the server: offers, coupon and shipping. Listed prices include GST; nothing is added.
+  const { quote } = useCartQuote(items, { couponCode, postalCode: pincode, token });
+  const lineQuote = new Map((quote?.items ?? []).map((q) => [q.variantId, q]));
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
@@ -81,8 +90,19 @@ function CartContent() {
                       <Plus className="h-4 w-4" />
                     </button>
                   </div>
-                  <span className="tabular-nums w-24 text-right text-base font-bold text-brand-ink">
-                    {format(item.unitPriceCents * item.quantity)}
+                  <span className="tabular-nums w-28 text-right">
+                    {(() => {
+                      const q = lineQuote.get(item.variantId);
+                      const gross = item.unitPriceCents * item.quantity;
+                      if (!q || q.discountCents === 0) return <span className="text-base font-bold text-brand-ink">{format(gross)}</span>;
+                      return (
+                        <>
+                          <span className="block text-base font-bold text-brand-ink">{format(q.netCents)}</span>
+                          <span className="block text-xs text-slate-400 line-through">{format(q.grossCents)}</span>
+                          {q.offerLabel && <span className="block text-xs font-medium text-emerald-700">{q.offerLabel}</span>}
+                        </>
+                      );
+                    })()}
                   </span>
                   <button
                     type="button"
@@ -100,29 +120,32 @@ function CartContent() {
           <div className="lg:col-span-4">
             <Card className="bg-brand-subtle p-6">
               <h2 className="text-lg font-bold text-brand-ink">Order Summary</h2>
-              <dl className="mt-4 space-y-2.5 text-sm">
-                <div className="flex justify-between">
-                  <dt className="text-brand-muted">Subtotal</dt>
-                  <dd className="tabular-nums font-semibold text-brand-ink">{format(subtotalCents)}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-brand-muted">Shipping</dt>
-                  <dd className="tabular-nums font-semibold text-brand-ink">
-                    {shippingCents === 0 ? 'Complimentary' : format(shippingCents)}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-brand-muted">Estimated GST (18%)</dt>
-                  <dd className="tabular-nums font-semibold text-brand-ink">{format(taxCents)}</dd>
-                </div>
-                <div className="flex justify-between border-t border-brand-border pt-3 text-base font-extrabold text-brand-ink">
-                  <dt>Total</dt>
-                  <dd className="tabular-nums">{format(totalCents)}</dd>
-                </div>
-              </dl>
+              <div className="mt-4">
+                <QuoteSummary quote={quote} fallbackSubtotalCents={subtotalCents} shippingLabel={pincode ? '—' : 'Enter PIN code'} />
+              </div>
+              <div className="mt-4">
+                <CouponField code={couponCode} onChange={setCouponCode} quote={quote} />
+              </div>
 
-              <Link href="/checkout" className="mt-6 block">
-                <Button size="lg" className="w-full">
+              <div className="mt-5 border-t border-brand-border pt-4">
+                <h3 className="text-sm font-bold text-brand-ink">Delivery</h3>
+                <div className="mt-2">
+                  <PincodeForm idPrefix="cart-pin" />
+                </div>
+                <div className="mt-3">
+                  <ShipmentPreview {...delivery} />
+                </div>
+              </div>
+
+              <Link
+                href="/checkout"
+                aria-disabled={delivery.estimate ? !delivery.estimate.deliverable : undefined}
+                onClick={(e) => {
+                  if (delivery.estimate && !delivery.estimate.deliverable) e.preventDefault();
+                }}
+                className="mt-6 block"
+              >
+                <Button size="lg" className="w-full" disabled={Boolean(delivery.estimate && !delivery.estimate.deliverable)}>
                   Proceed to Express Checkout
                 </Button>
               </Link>

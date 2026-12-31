@@ -1,4 +1,3 @@
-export type UserRole = 'CUSTOMER' | 'ADMIN';
 export type ProductStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
 export type OrderStatus =
   | 'ORDER_PLACED'
@@ -13,13 +12,17 @@ export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
 export interface CategoryAttributeField {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'select' | 'multiselect' | 'boolean' | 'textarea';
+  type: 'text' | 'number' | 'measurement' | 'select' | 'multiselect' | 'boolean' | 'textarea';
   options?: string[];
   required?: boolean;
   variantAxis?: boolean;
   placeholder?: string;
   group?: string;
   unit?: string;
+  /** Shown as a storefront filter (default: selects and yes/no). */
+  filterable?: boolean;
+  /** false = retired: kept on old products, hidden from new entry and filters. */
+  active?: boolean;
 }
 
 export interface Subcategory {
@@ -42,6 +45,9 @@ export interface Category {
   attributeSchema: CategoryAttributeField[];
   subcategories?: Subcategory[];
   displayOrder: number;
+  /** FR-BIZ-001: the business vertical this root category represents, if any. */
+  vertical?: string | null;
+  isActive?: boolean;
 }
 
 export interface ProductImage {
@@ -62,6 +68,22 @@ export interface ProductVariant {
   reservedQuantity: number;
   lowStockThreshold: number;
   isActive: boolean;
+  /** Per-SKU MRP in paise; null = falls back to the product MRP when not below the price. */
+  mrpCents?: number | null;
+  barcode?: string | null;
+  weightGrams?: number | null;
+  hsnCode?: string | null;
+  hsnOverrideReason?: string | null;
+}
+
+/** GET /products/filters: one facet per filterable attribute of a listing. */
+export interface FilterFacet {
+  key: string;
+  label: string;
+  type: CategoryAttributeField['type'];
+  unit?: string;
+  values?: string[];
+  range?: { min: number; max: number };
 }
 
 export interface ProductReview {
@@ -113,9 +135,18 @@ export interface Product {
   aPlusContent: APlusBlock[];
   returnPolicyDays: number;
   warrantySummary: string | null;
+  hsnCode?: string | null;
   avgRating: string;
   reviewCount: number;
   isFeatured: boolean;
+  /** Shipping profile */
+  deadWeightGrams?: number;
+  lengthCm?: number;
+  breadthCm?: number;
+  heightCm?: number;
+  isFragile?: boolean;
+  codAllowed?: boolean;
+  minPrepDays?: number;
   images: ProductImage[];
   variants: ProductVariant[];
   reviews?: ProductReview[];
@@ -149,6 +180,8 @@ export interface CartLineItem {
 
 export interface OrderItem {
   id: string;
+  shipmentId?: string | null;
+  warehouseId?: string | null;
   categoryName: string;
   productTitle: string;
   sku: string;
@@ -156,6 +189,10 @@ export interface OrderItem {
   unitPriceCents: number;
   quantity: number;
   lineTotalCents: number;
+  discountCents: number;
+  /** GST included in this line. */
+  taxCents: number;
+  taxRateBps: number | null;
 }
 
 export interface OrderStatusStep {
@@ -186,6 +223,14 @@ export interface Order {
   subtotalCents: number;
   shippingCents: number;
   taxCents: number;
+  /** Order-level discount in paise. */
+  discountCents: number;
+  /** true: GST is included in the amounts (orders since 2026-12-30); false: it was added on top. */
+  pricesIncludeTax: boolean;
+  /** Coupon used on the order (orders since 2026-12-31). */
+  couponCode?: string | null;
+  /** Shipping taken off by a free-shipping promotion. */
+  shippingDiscountCents?: number;
   totalCents: number;
   status: OrderStatus;
   paymentProvider: PaymentProvider;
@@ -196,6 +241,8 @@ export interface Order {
   estimatedDeliveryAt: string | null;
   items: OrderItem[];
   statusHistory: OrderStatusStep[];
+  /** Warehouse parcels (split shipments); empty for orders placed before routing. */
+  shipments?: OrderShipment[];
   createdAt: string;
 }
 
@@ -250,12 +297,25 @@ export interface SalesReportRow {
   currency: string;
 }
 
+/** Storefront customer account (`users` table). Staff accounts are separate (`admins`). */
 export interface AuthUser {
   id: string;
   email: string;
   fullName: string;
-  role: UserRole;
+  accountType?: 'user';
   phone?: string | null;
+}
+
+/** Internal account roles (`admins` table). */
+export type AdminRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'INVENTORY' | 'PICKER' | 'PACKER' | 'DISPATCHER';
+
+/** Admin-panel account (SUPER_ADMIN / ADMIN). */
+export interface AdminAccount {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  warehouseId: string | null;
 }
 
 export type HeroLinkType = 'CATEGORY' | 'BRAND' | 'PRODUCTS';
@@ -357,4 +417,216 @@ export interface CustomerProfileSummary {
     wishlistCount: number;
     activityCount: number;
   };
+}
+
+// ---------------------------------------------------------------- delivery & fulfilment
+
+export type ShipmentStatus =
+  | 'PENDING'
+  | 'PICKING'
+  | 'PICKED'
+  | 'PACKED'
+  | 'PICKED_UP'
+  | 'IN_TRANSIT'
+  | 'OUT_FOR_DELIVERY'
+  | 'DELIVERED'
+  | 'RTO'
+  | 'CANCELLED';
+
+export interface ShipmentTrackingEvent {
+  status: ShipmentStatus;
+  at: string;
+  location?: string | null;
+  note?: string | null;
+  source: 'CHECKOUT' | 'ADMIN' | 'WEBHOOK';
+}
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  code: string;
+  addressLine: string | null;
+  city: string;
+  state: string;
+  pincode: string;
+  latitude: string | null;
+  longitude: string | null;
+  priority: number;
+  isActive: boolean;
+  gstRegistrationId?: string | null;
+  supportedCategories: string[];
+  stats?: { skuCount: number; stockQty: number; reservedQty: number };
+}
+
+export interface OrderShipment {
+  id: string;
+  shipmentNumber: string;
+  warehouseId: string;
+  /** Customer views only carry name / city / state. */
+  warehouse?: Partial<Warehouse> & { name: string; city: string; state: string };
+  shipmentStatus: ShipmentStatus;
+  inventoryState: 'RESERVED' | 'COMMITTED' | 'RELEASED' | 'RETURNED';
+  courierName: string | null;
+  awbNumber: string | null;
+  trackingUrl: string | null;
+  estimatedDeliveryDate: string | null;
+  estimatedDeliveryLabel: string | null;
+  shippingCents: number;
+  chargeableWeightKg: string;
+  trackingEvents: ShipmentTrackingEvent[];
+}
+
+export interface DeliveryEstimate {
+  minDays: number;
+  maxDays: number;
+  label: string;
+  earliestDate: string;
+  latestDate: string;
+}
+
+export interface ShipsFrom {
+  name: string;
+  city: string;
+  state: string;
+}
+
+export interface DeliveryCheckResult {
+  deliverable: boolean;
+  deliveryPincode: string;
+  productId: string;
+  variantId: string | null;
+  quantity: number;
+  warehouseId: string | null;
+  shipsFrom: ShipsFrom | null;
+  packageCount: number;
+  estimatedDelivery: DeliveryEstimate | null;
+  codAvailable: boolean;
+  shippingChargeCents: number | null;
+  freeShippingApplied: boolean;
+  message: string;
+}
+
+export interface UnavailableLine {
+  variantId: string | null;
+  productId: string | null;
+  productTitle: string | null;
+  sku: string | null;
+  requestedQty: number;
+  availableQty: number;
+  reason: 'NOT_FOUND' | 'OUT_OF_STOCK_FOR_LOCATION' | 'NOT_SERVICEABLE';
+}
+
+export interface ShipmentEstimate {
+  index: number;
+  warehouseId: string;
+  shipsFrom: ShipsFrom;
+  serviceable: boolean;
+  courierName: string | null;
+  estimatedDelivery: DeliveryEstimate | null;
+  codAvailable: boolean;
+  shippingChargeCents: number;
+  chargeableWeightKg: number;
+  items: Array<{ productId: string; variantId: string; sku: string; productTitle: string; quantity: number }>;
+}
+
+export interface CartDeliveryEstimate {
+  deliverable: boolean;
+  deliveryPincode: string;
+  shipments: ShipmentEstimate[];
+  unavailable: UnavailableLine[];
+  subtotalCents: number;
+  rawShippingChargeCents: number;
+  shippingChargeCents: number;
+  freeShippingApplied: boolean;
+  codAvailable: boolean;
+  estimatedDelivery: DeliveryEstimate | null;
+  message: string;
+}
+
+/** Public tracking view (no sign-in): no personal details and no prices. */
+export interface PublicOrderTracking
+  extends Omit<
+    Order,
+    | 'customerEmail'
+    | 'customerName'
+    | 'shippingAddress'
+    | 'subtotalCents'
+    | 'shippingCents'
+    | 'taxCents'
+    | 'discountCents'
+    | 'pricesIncludeTax'
+    | 'totalCents'
+    | 'paymentReference'
+    | 'items'
+  > {
+  deliveryArea: { city: string | null; stateProvince: string | null };
+  items: Array<Omit<OrderItem, 'unitPriceCents' | 'lineTotalCents' | 'discountCents' | 'taxCents' | 'taxRateBps'>>;
+}
+
+/** FR-STF-001: predefined section layouts of a landing page. */
+export type SectionLayout =
+  | 'HERO_SLIDER'
+  | 'FULL_BANNER'
+  | 'PROMO_CARDS_2'
+  | 'PROMO_CARDS_3'
+  | 'CATEGORY_TILES'
+  | 'COLLECTION_CARDS'
+  | 'PRODUCT_GRID'
+  | 'PRODUCT_CAROUSEL'
+  | 'BRAND_SPOTLIGHT'
+  | 'CAMPAIGN_SHOWCASE';
+
+export interface StorefrontBanner {
+  imageUrl: string;
+  title: string | null;
+  subtitle: string | null;
+  badge: string | null;
+  /** null = not clickable. A banner whose destination is missing is never sent. */
+  href: string | null;
+}
+
+export interface CollectionCardData {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  imageUrl: string | null;
+  href: string;
+  productCount: number;
+}
+
+/** A section the API resolved: only sent when it has content. */
+export interface StorefrontSectionData {
+  id: string;
+  layout: SectionLayout;
+  title: string | null;
+  subtitle: string | null;
+  sponsor: { label: string } | null;
+  banners?: StorefrontBanner[];
+  products?: Product[];
+  tiles?: Array<{ name: string; href: string; imageUrl: string | null; productCount: number }>;
+  collections?: CollectionCardData[];
+  brand?: { name: string; imageUrl: string | null; href: string };
+  campaigns?: Array<{ title: string; summary: string | null; imageUrl: string | null; href: string }>;
+  viewAllHref?: string | null;
+}
+
+export interface StorefrontPageData {
+  page: {
+    id: string;
+    slug: string;
+    kind: 'HOME' | 'VERTICAL' | 'CAMPAIGN';
+    vertical: string | null;
+    title: string;
+    summary: string | null;
+    imageUrl: string | null;
+  };
+  sections: StorefrontSectionData[];
+  preview: boolean;
+}
+
+export interface CollectionPageData {
+  collection: { id: string; slug: string; name: string; description: string | null; imageUrl: string | null };
+  products: Product[];
+  preview: boolean;
 }

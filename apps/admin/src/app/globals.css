@@ -3,45 +3,42 @@
 @tailwind utilities;
 
 @layer base {
-  html {
-    color-scheme: light;
-  }
 
-  body {
-    background-color: #f8fafc;
-    color: #0f172a;
-    -webkit-font-smoothing: antialiased;
-  }
+    body {
+        background-color: rgb(var(--c-brand-subtle));
+        color: rgb(var(--c-brand-ink));
+        -webkit-font-smoothing: antialiased;
+    }
 
-  :focus-visible {
-    outline: 2px solid #1d4ed8;
-    outline-offset: 2px;
-  }
+    :focus-visible {
+        outline: 2px solid rgb(var(--c-brand-primary));
+        outline-offset: 2px;
+    }
 
-  * {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
+    * {
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+    }
 
-  *::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
+    *::-webkit-scrollbar {
+        display: none;
+        width: 0;
+        height: 0;
+    }
 }
 
 .tabular-nums {
-  font-variant-numeric: tabular-nums;
+    font-variant-numeric: tabular-nums;
 }
 
 .visually-hidden {
-  position: absolute;
-  clip-path: inset(50%);
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  white-space: nowrap;
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
 }

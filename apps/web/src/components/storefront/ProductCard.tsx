@@ -39,9 +39,8 @@ export function ProductCard({ product }: { product: Product }) {
 
   const discountPct =
     product.compareAtCents && product.compareAtCents > product.basePriceCents
-      ? Math.round(
-          ((product.compareAtCents - product.basePriceCents) / product.compareAtCents) * 100,
-        )
+      ? // Rounded down so the discount is never overstated (9.6% shows as 9%).
+        Math.floor(((product.compareAtCents - product.basePriceCents) * 100) / product.compareAtCents)
       : null;
 
   const handleQuickAdd = (e: React.MouseEvent) => {

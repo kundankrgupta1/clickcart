@@ -5,6 +5,7 @@ import { CurrencyProvider } from '@/context/CurrencyContext';
 import { CartProvider } from '@/context/CartContext';
 import { AuthProvider } from '@/context/AuthContext';
 import { WishlistProvider } from '@/context/WishlistContext';
+import { PincodeProvider } from '@/context/PincodeContext';
 import { Header } from '@/components/layout/Header';
 import { CartDrawer } from '@/components/layout/CartDrawer';
 import { Footer } from '@/components/layout/Footer';
@@ -18,7 +19,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: 'Clickcart — Multi-Category Online Store',
   description:
-    'Curated global storefront across Electronics, Clothing, Cosmetics, Shoes, Bags, Toys, Home & Kitchen, and Books with verified quality and live order tracking.',
+    'Curated global storefront across Clothing, Electronics, Cosmetics, Home & Decor, and Books with verified quality and live order tracking.',
 };
 
 export default function RootLayout({
@@ -30,6 +31,7 @@ export default function RootLayout({
     <html lang="en" className={plusJakarta.variable}>
       <body className="flex min-h-screen flex-col font-sans">
         <AuthProvider>
+          <PincodeProvider>
           <CurrencyProvider>
             <WishlistProvider>
               <CartProvider>
@@ -48,6 +50,7 @@ export default function RootLayout({
               </CartProvider>
             </WishlistProvider>
           </CurrencyProvider>
+          </PincodeProvider>
         </AuthProvider>
       </body>
     </html>

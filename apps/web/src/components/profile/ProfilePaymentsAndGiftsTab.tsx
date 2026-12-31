@@ -3,7 +3,6 @@
 import React, { useState } from 'react';
 import {
   CheckCircle2,
-  Copy,
   CreditCard,
   Gift,
   Landmark,
@@ -15,7 +14,6 @@ import {
   addCustomerPaymentMethod,
   deleteCustomerPaymentMethod,
   fetchCustomerPaymentMethods,
-  issueCustomerGiftCard,
   redeemCustomerGiftCard,
   setDefaultCustomerPaymentMethod,
 } from '@/lib/api-client';
@@ -346,10 +344,6 @@ export function ProfileGiftCardsTab({
 }) {
   const { format } = useCurrency();
   const [redeemCode, setRedeemCode] = useState('');
-  const [issueAmount, setIssueAmount] = useState(1000);
-  const [issueNote, setIssueNote] = useState('');
-  const [autoRedeem, setAutoRedeem] = useState(true);
-  const [generatedGiftCode, setGeneratedGiftCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -364,37 +358,6 @@ export function ProfileGiftCardsTab({
       setMsg({ type: 'ok', text: 'Gift card redeemed to your Clickcart wallet!' });
     } catch (err) {
       setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Unable to redeem code' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleIssue = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    setGeneratedGiftCode(null);
-    try {
-      const res = await issueCustomerGiftCard(
-        { amountInr: issueAmount, note: issueNote || undefined, autoRedeem },
-        token,
-      );
-      onChange({ totalBalanceCents: res.totalBalanceCents, cards: res.cards });
-      setIssueNote('');
-      if (!autoRedeem) {
-        setGeneratedGiftCode(res.issuedCard.code);
-        setMsg({
-          type: 'ok',
-          text: `Issued gift card ${res.issuedCard.code} (${format(res.issuedCard.balanceCents)}) ready to share or redeem.`,
-        });
-      } else {
-        setMsg({
-          type: 'ok',
-          text: `Added ${format(res.issuedCard.balanceCents)} gift card (${res.issuedCard.code}) directly to your balance.`,
-        });
-      }
-    } catch (err) {
-      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Unable to issue gift card' });
     } finally {
       setBusy(false);
     }
@@ -427,23 +390,6 @@ export function ProfileGiftCardsTab({
         </div>
       )}
 
-      {generatedGiftCode && (
-        <Card className="flex items-center justify-between gap-3 border-blue-200 bg-blue-50 p-4">
-          <div>
-            <p className="text-xs font-bold text-blue-900">Shareable Gift Card Code</p>
-            <p className="font-mono text-base font-extrabold text-brand-primary">{generatedGiftCode}</p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => navigator.clipboard?.writeText(generatedGiftCode)}
-          >
-            <Copy className="h-3.5 w-3.5" />
-            Copy Code
-          </Button>
-        </Card>
-      )}
-
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h3 className="text-base font-bold text-brand-ink">Redeem a Gift Card</h3>
@@ -466,55 +412,10 @@ export function ProfileGiftCardsTab({
         </Card>
 
         <Card className="p-5">
-          <h3 className="text-base font-bold text-brand-ink">Add or Send a Gift Card</h3>
+          <h3 className="text-base font-bold text-brand-ink">Buy a Gift Card</h3>
           <p className="mt-1 text-xs text-brand-muted">
-            Top up your wallet or generate a gift code for friends &amp; family.
+            Buying gift cards online is coming soon. Until then, you can redeem a gift card code you have received.
           </p>
-          <form onSubmit={handleIssue} className="mt-4 space-y-3">
-            <div className="flex flex-wrap gap-2">
-              {[500, 1000, 2500, 5000].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setIssueAmount(amt)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                    issueAmount === amt
-                      ? 'border-brand-primary bg-blue-50 text-brand-primary'
-                      : 'border-brand-border bg-white text-brand-ink'
-                  }`}
-                >
-                  ₹{amt.toLocaleString('en-IN')}
-                </button>
-              ))}
-            </div>
-            <input
-              type="number"
-              min={100}
-              max={50000}
-              value={issueAmount}
-              onChange={(e) => setIssueAmount(Number(e.target.value))}
-              className="h-10 w-full rounded-lg border border-brand-border px-3 text-sm"
-            />
-            <input
-              type="text"
-              value={issueNote}
-              onChange={(e) => setIssueNote(e.target.value)}
-              placeholder="Optional gift note (e.g., Festive Gift)"
-              className="h-10 w-full rounded-lg border border-brand-border px-3 text-sm"
-            />
-            <label className="flex items-center gap-2 text-xs font-medium text-brand-ink">
-              <input
-                type="checkbox"
-                checked={autoRedeem}
-                onChange={(e) => setAutoRedeem(e.target.checked)}
-                className="h-4 w-4 accent-brand-primary"
-              />
-              Add directly to my wallet
-            </label>
-            <Button type="submit" variant="secondary" disabled={busy} className="w-full">
-              {autoRedeem ? 'Add to My Gift Balance' : 'Generate Shareable Gift Card'}
-            </Button>
-          </form>
         </Card>
       </div>
 

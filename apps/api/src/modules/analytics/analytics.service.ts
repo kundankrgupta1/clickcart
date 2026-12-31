@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import PDFDocument from 'pdfkit';
-import { Order, OrderItem, OrderStatus, User, UserRole } from '../../database/entities';
+import { Order, OrderItem, OrderStatus, User } from '../../database/entities';
 
 export interface SalesReportFilter {
   startDate?: string;
@@ -32,7 +32,7 @@ export class AnalyticsService {
     const totalOrders = validOrders.length;
     const averageOrderValueCents = totalOrders > 0 ? Math.round(totalRevenueCents / totalOrders) : 0;
     const activeCustomers = await this.usersRepo.count({
-      where: { role: UserRole.CUSTOMER, isActive: true },
+      where: { isActive: true },
     });
 
     // Revenue by category

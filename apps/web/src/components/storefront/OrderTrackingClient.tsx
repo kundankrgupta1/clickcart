@@ -9,10 +9,39 @@ import {
   PackageCheck,
   Truck,
 } from 'lucide-react';
-import { trackOrderByNumber } from '@/lib/api-client';
-import { Order, OrderStatus } from '@/lib/types';
+import { fetchMyOrder, trackOrderByNumber } from '@/lib/api-client';
+import { Order, OrderStatus, PublicOrderTracking } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
 import { Badge, Card, Skeleton } from '@/components/ui/primitives';
 import { formatMoney } from '@/lib/currency';
+import { formatDeliveryDate } from '@/components/delivery/deliveryFormat';
+
+// Fixed locale + time zone so the server render and the browser produce identical text
+// (locale-default formatting differs between Node and the browser → hydration error).
+const IST_DATE = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const IST_DATE_TIME = new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZone: 'Asia/Kolkata',
+});
+const formatIstDate = (iso: string) => IST_DATE.format(new Date(iso));
+const formatIstDateTime = (iso: string) => IST_DATE_TIME.format(new Date(iso));
+
+const SHIPMENT_STATUS_LABEL: Record<string, string> = {
+  PENDING: 'Being prepared',
+  PICKING: 'Being prepared',
+  PICKED: 'Being prepared',
+  PACKED: 'Packed',
+  PICKED_UP: 'Picked up',
+  IN_TRANSIT: 'In transit',
+  OUT_FOR_DELIVERY: 'Out for delivery',
+  DELIVERED: 'Delivered',
+  RTO: 'Returning to seller',
+  CANCELLED: 'Cancelled',
+};
 
 const TIMELINE_STEPS: Array<{
   status: OrderStatus;
@@ -31,18 +60,25 @@ export function OrderTrackingClient({
   initialOrder,
 }: {
   orderNumber: string;
-  initialOrder: Order | null;
+  initialOrder: PublicOrderTracking | null;
 }) {
-  const [order, setOrder] = useState<Order | null>(initialOrder);
+  const { token } = useAuth();
+  const [order, setOrder] = useState<Order | PublicOrderTracking | null>(initialOrder);
   const [checking, setChecking] = useState(!initialOrder);
 
+  // The public tracker has no personal details or prices; the signed-in owner gets the full order.
   useEffect(() => {
-    if (!initialOrder) {
-      trackOrderByNumber(orderNumber)
-        .then(setOrder)
-        .finally(() => setChecking(false));
-    }
-  }, [orderNumber, initialOrder]);
+    let cancelled = false;
+    (async () => {
+      const mine = token ? await fetchMyOrder(orderNumber, token) : null;
+      const next = mine ?? (initialOrder ? null : await trackOrderByNumber(orderNumber));
+      if (!cancelled && (mine || next)) setOrder(mine ?? next);
+      if (!cancelled) setChecking(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [orderNumber, initialOrder, token]);
 
   if (checking) {
     return (
@@ -71,6 +107,7 @@ export function OrderTrackingClient({
   }
 
   const currentIdx = TIMELINE_STEPS.findIndex((s) => s.status === order.status);
+  const full: Order | null = 'shippingAddress' in order ? order : null;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
@@ -81,7 +118,7 @@ export function OrderTrackingClient({
             Order {order.orderNumber}
           </h1>
           <p className="mt-1 text-sm text-brand-muted">
-            Placed on {new Date(order.createdAt).toLocaleDateString()} · Payment:{' '}
+            Placed on {formatIstDate(order.createdAt)} · Payment:{' '}
             <strong className="text-brand-ink">
               {order.paymentProvider} ({order.paymentStatus})
             </strong>
@@ -97,6 +134,59 @@ export function OrderTrackingClient({
           </Card>
         )}
       </div>
+
+      {(order.shipments?.length ?? 0) > 0 && (
+        <Card className="mt-8 p-6">
+          <h2 className="text-base font-bold text-brand-ink">
+            {order.shipments!.length > 1 ? `Your order ships in ${order.shipments!.length} packages` : 'Your package'}
+          </h2>
+          <ol className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {order.shipments!.map((s, idx) => {
+              const lines = order.items.filter((i) => i.shipmentId === s.id);
+              return (
+                <li key={s.id} className="rounded-xl border border-brand-border p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-sm font-bold text-brand-ink">
+                      <Package className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      Package {idx + 1}
+                      {s.warehouse && <span className="font-medium text-brand-muted">· from {s.warehouse.city}</span>}
+                    </p>
+                    <Badge variant={s.shipmentStatus === 'DELIVERED' ? 'trust' : s.shipmentStatus === 'RTO' || s.shipmentStatus === 'CANCELLED' ? 'danger' : 'accent'}>
+                      {SHIPMENT_STATUS_LABEL[s.shipmentStatus] ?? s.shipmentStatus}
+                    </Badge>
+                  </div>
+                  {s.estimatedDeliveryDate && s.shipmentStatus !== 'DELIVERED' && s.shipmentStatus !== 'CANCELLED' && (
+                    <p className="mt-1 text-xs text-brand-muted">
+                      Expected by <strong className="text-brand-ink">{formatDeliveryDate(s.estimatedDeliveryDate)}</strong>
+                    </p>
+                  )}
+                  <ul className="mt-2 space-y-0.5 text-xs text-brand-muted">
+                    {lines.map((l) => (
+                      <li key={l.id}>
+                        {l.productTitle} × {l.quantity}
+                      </li>
+                    ))}
+                  </ul>
+                  {(s.courierName || s.awbNumber) && (
+                    <p className="mt-2 font-mono text-[11px] text-brand-primary">
+                      {s.courierName}
+                      {s.awbNumber ? ` · AWB ${s.awbNumber}` : ''}
+                      {s.trackingUrl && (
+                        <>
+                          {' · '}
+                          <a href={s.trackingUrl} target="_blank" rel="noreferrer" className="underline">
+                            Track
+                          </a>
+                        </>
+                      )}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </Card>
+      )}
 
       <Card className="mt-8 p-6 sm:p-8">
         <h2 className="text-base font-bold text-brand-ink">Fulfillment Progress</h2>
@@ -155,7 +245,7 @@ export function OrderTrackingClient({
                   {ev.note && <p className="text-xs text-brand-muted">{ev.note}</p>}
                 </div>
                 <span className="tabular-nums text-xs text-brand-muted">
-                  {new Date(ev.createdAt).toLocaleString()}
+                  {formatIstDateTime(ev.createdAt)}
                 </span>
               </li>
             ))}
@@ -178,9 +268,11 @@ export function OrderTrackingClient({
                     SKU: {item.sku} · Qty: {item.quantity}
                   </p>
                 </div>
-                <span className="tabular-nums font-bold text-brand-ink">
-                  {formatMoney(item.lineTotalCents)}
-                </span>
+                {'lineTotalCents' in item && (
+                  <span className="tabular-nums font-bold text-brand-ink">
+                    {formatMoney(item.lineTotalCents)}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -188,18 +280,55 @@ export function OrderTrackingClient({
 
         <Card className="bg-brand-subtle p-6">
           <h2 className="text-base font-bold text-brand-ink">Delivery Destination</h2>
-          <address className="mt-3 not-italic text-sm leading-relaxed text-brand-muted">
-            <strong className="block text-brand-ink">{order.shippingAddress.fullName}</strong>
-            {order.shippingAddress.addressLine1}
-            <br />
-            {order.shippingAddress.city}, {order.shippingAddress.stateProvince}{' '}
-            {order.shippingAddress.postalCode}
-            <br />
-            {order.shippingAddress.countryCode} · {order.shippingAddress.phone}
-          </address>
-          <div className="mt-4 border-t border-brand-border pt-3 text-sm font-bold text-brand-ink">
-            Total Paid: <span className="tabular-nums">{formatMoney(order.totalCents)}</span>
-          </div>
+          {full ? (
+            <>
+              <address className="mt-3 not-italic text-sm leading-relaxed text-brand-muted">
+                <strong className="block text-brand-ink">{full.shippingAddress.fullName}</strong>
+                {full.shippingAddress.addressLine1}
+                <br />
+                {full.shippingAddress.city}, {full.shippingAddress.stateProvince}{' '}
+                {full.shippingAddress.postalCode}
+                <br />
+                {full.shippingAddress.countryCode} · {full.shippingAddress.phone}
+              </address>
+              <div className="mt-4 border-t border-brand-border pt-3 text-sm font-bold text-brand-ink">
+                {full.paymentStatus === 'PAID' ? 'Total Paid' : 'Order Total'}:{' '}
+                <span className="tabular-nums">{formatMoney(full.totalCents)}</span>
+              </div>
+              {full.discountCents > 0 && (
+                <p className="mt-1 text-xs text-brand-muted">
+                  Discount applied: <span className="tabular-nums">{formatMoney(full.discountCents)}</span>
+                  {full.couponCode ? ` (includes coupon ${full.couponCode})` : ''}
+                </p>
+              )}
+              {(full.shippingDiscountCents ?? 0) > 0 && (
+                <p className="mt-1 text-xs text-brand-muted">
+                  Free shipping: <span className="tabular-nums">{formatMoney(full.shippingDiscountCents ?? 0)}</span> waived
+                </p>
+              )}
+              <p className="mt-1 text-xs text-brand-muted">
+                {full.pricesIncludeTax ? (
+                  <>
+                    Includes GST of <span className="tabular-nums">{formatMoney(full.taxCents)}</span>
+                  </>
+                ) : (
+                  <>
+                    GST of <span className="tabular-nums">{formatMoney(full.taxCents)}</span> was added to this order
+                  </>
+                )}
+              </p>
+            </>
+          ) : (
+            <p className="mt-3 text-sm leading-relaxed text-brand-muted">
+              {'deliveryArea' in order && order.deliveryArea.city
+                ? `Delivering to ${order.deliveryArea.city}, ${order.deliveryArea.stateProvince ?? ''}.`
+                : 'Delivery address on file.'}{' '}
+              <Link href="/auth/login" className="font-semibold text-brand-primary">
+                Sign in
+              </Link>{' '}
+              to see the full address and amounts.
+            </p>
+          )}
         </Card>
       </div>
     </div>

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Product, WishlistItem } from '../../database/entities';
+import { BusinessSettingsService } from '../business/business-settings.service';
 
 @Injectable()
 export class WishlistService {
@@ -10,6 +11,7 @@ export class WishlistService {
     private readonly wishlistRepo: Repository<WishlistItem>,
     @InjectRepository(Product)
     private readonly productsRepo: Repository<Product>,
+    private readonly business: BusinessSettingsService,
   ) {}
 
   async list(userId?: string, guestToken?: string) {
@@ -28,7 +30,9 @@ export class WishlistService {
       order: { createdAt: 'DESC' },
     });
 
-    return rows.map((r) => r.product).filter(Boolean);
+    // FR-BIZ-001: saved items of a switched-off vertical are kept but not shown.
+    const visible = new Set(await this.business.enabledCategoryIds());
+    return rows.map((r) => r.product).filter((p) => p && visible.has(p.categoryId));
   }
 
   async toggle(productId: string, userId?: string, guestToken?: string) {
@@ -45,6 +49,7 @@ export class WishlistService {
     const existing = await this.wishlistRepo.findOne({ where });
 
     let saved: boolean;
+    if (!existing) await this.business.assertProductVisible(product);
     if (existing) {
       await this.wishlistRepo.delete(existing.id);
       saved = false;
