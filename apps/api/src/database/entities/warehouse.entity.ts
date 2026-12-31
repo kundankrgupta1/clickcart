@@ -68,11 +68,11 @@ export class Warehouse {
   // ----- calendar (Indian time). A day counts when it is a working day and not a holiday.
 
   /** Opening time, HH:MM:SS. */
-  @Column({ name: 'opens_at', type: 'time', default: '09:00' })
+  @Column({ name: 'opens_at', type: 'time', default: '09:00:00' })
   opensAt: string;
 
   /** Closing time, HH:MM:SS. */
-  @Column({ name: 'closes_at', type: 'time', default: '19:00' })
+  @Column({ name: 'closes_at', type: 'time', default: '19:00:00' })
   closesAt: string;
 
   /** ISO weekdays the warehouse works: 1 = Monday … 7 = Sunday. */
@@ -80,7 +80,7 @@ export class Warehouse {
   workingDays: number[];
 
   /** Orders placed by this time on a working day start processing that day. */
-  @Column({ name: 'order_cutoff', type: 'time', default: '14:00' })
+  @Column({ name: 'order_cutoff', type: 'time', default: '14:00:00' })
   orderCutoff: string;
 
   /** Working days from the start of processing to hand-over to the courier. 0 = same day. */

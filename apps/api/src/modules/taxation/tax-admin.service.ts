@@ -55,6 +55,9 @@ export class TaxAdminService {
         registeredAddress: dto.registeredAddress.trim(),
         registrationType: dto.registrationType,
         status: dto.status,
+        constitution: dto.constitution?.trim() || null,
+        stateJurisdiction: dto.stateJurisdiction?.trim() || null,
+        centralJurisdiction: dto.centralJurisdiction?.trim() || null,
         updatedByAdminId: adminId,
       }),
     );
@@ -73,6 +76,9 @@ export class TaxAdminService {
       registeredAddress: dto.registeredAddress.trim(),
       registrationType: dto.registrationType,
       status: dto.status,
+      ...(dto.constitution !== undefined ? { constitution: dto.constitution?.trim() || null } : {}),
+      ...(dto.stateJurisdiction !== undefined ? { stateJurisdiction: dto.stateJurisdiction?.trim() || null } : {}),
+      ...(dto.centralJurisdiction !== undefined ? { centralJurisdiction: dto.centralJurisdiction?.trim() || null } : {}),
       updatedByAdminId: adminId,
     });
     return repo.save(reg);
@@ -251,34 +257,27 @@ export class TaxAdminService {
   // ---------------------------------------------------------------- coverage
 
   /** What stops orders from getting a verified GST calculation today. */
+  /** What still stops orders from carrying a full GST breakdown (per-product HSN/SAC and slab, owner decision 2026-12-31). */
   async coverage() {
     const today = indiaDate(new Date());
     const [counts] = await this.dataSource.query(
       `
-      WITH live AS (SELECT p.id, p.hsn_code FROM products p WHERE p.status = 'ACTIVE'),
-      ruled AS (
-        SELECT DISTINCT r.hsn_code FROM tax_rules r
-        WHERE r.status = 'VERIFIED' AND r.effective_from <= $1::date AND (r.effective_to IS NULL OR r.effective_to >= $1::date))
+      WITH live AS (SELECT p.id, p.hsn_code, p.gst_rate_bps FROM products p WHERE p.status = 'ACTIVE')
       SELECT
         (SELECT count(*)::int FROM live) AS "activeProducts",
         (SELECT count(*)::int FROM live WHERE hsn_code IS NULL) AS "withoutHsn",
-        (SELECT count(*)::int FROM live l JOIN hsn_codes h ON h.code = l.hsn_code WHERE NOT h.is_active) AS "inactiveHsn",
-        (SELECT count(*)::int FROM live l WHERE l.hsn_code IS NOT NULL AND l.hsn_code NOT IN (SELECT hsn_code FROM ruled)) AS "withoutVerifiedRule",
+        (SELECT count(*)::int FROM live WHERE gst_rate_bps IS NULL) AS "withoutGstSlab",
         (SELECT count(*)::int FROM warehouses w WHERE w.is_active AND w.gst_registration_id IS NULL) AS "warehousesWithoutRegistration",
         (SELECT count(*)::int FROM warehouses w WHERE w.is_active) AS "activeWarehouses",
         (SELECT count(*)::int FROM gst_registrations) AS "registrations"`,
-      [today],
     );
     const missing = await this.dataSource.query(
       `
-      SELECT p.id, p.title, p.brand, p.hsn_code AS "hsnCode", c.name AS "categoryName",
-        CASE WHEN p.hsn_code IS NULL THEN 'NO_HSN' ELSE 'NO_VERIFIED_RULE' END AS reason
+      SELECT p.id, p.title, p.brand, p.hsn_code AS "hsnCode", p.gst_rate_bps AS "gstRateBps", c.name AS "categoryName",
+        CASE WHEN p.gst_rate_bps IS NULL THEN 'NO_GST_SLAB' ELSE 'NO_HSN' END AS reason
       FROM products p JOIN categories c ON c.id = p.category_id
-      WHERE p.status = 'ACTIVE' AND (p.hsn_code IS NULL OR NOT EXISTS (
-        SELECT 1 FROM tax_rules r WHERE r.hsn_code = p.hsn_code AND r.status = 'VERIFIED'
-          AND r.effective_from <= $1::date AND (r.effective_to IS NULL OR r.effective_to >= $1::date)))
-      ORDER BY c.name, p.title LIMIT 50`,
-      [today],
+      WHERE p.status = 'ACTIVE' AND (p.hsn_code IS NULL OR p.gst_rate_bps IS NULL)
+      ORDER BY c.name, p.title LIMIT 100`,
     );
     const warehouses = await this.dataSource.query(
       `SELECT w.id, w.name, w.code, w.state, w.gst_registration_id AS "gstRegistrationId" FROM warehouses w WHERE w.is_active ORDER BY w.name`,
@@ -286,7 +285,7 @@ export class TaxAdminService {
     return {
       date: today,
       ...counts,
-      ready: counts.withoutHsn === 0 && counts.inactiveHsn === 0 && counts.withoutVerifiedRule === 0 && counts.warehousesWithoutRegistration === 0,
+      ready: counts.withoutHsn === 0 && counts.withoutGstSlab === 0 && counts.warehousesWithoutRegistration === 0,
       products: missing,
       warehouses: warehouses.map((w: { state: string }) => ({ ...w, stateCode: stateCodeFor(w.state) })),
     };

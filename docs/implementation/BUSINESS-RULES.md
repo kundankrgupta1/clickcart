@@ -94,6 +94,17 @@ The owner confirmed these five rules unchanged on 2026-12-31.
 
 ## GST (FR-TAX-001)
 
+### Owner decision 2026-12-31: per-product GST slab (replaces BR-TAX-004 and BR-TAX-005)
+
+This departs from brief §18 (HSN master with versioned, verified rules) on the owner's explicit instruction. The HSN, rule and rule-audit tables and their data are kept, but checkout no longer reads them.
+
+- BR-TAX-011: each product has its own HSN/SAC code (free text, 4, 6 or 8 digits, printed on invoices) and a GST slab chosen by an admin: 0%, 5%, 12%, 18% or 28%. There are no category or price-band rules.
+- BR-TAX-012: the line's GST is worked backwards from what is paid after discounts, at the product's slab: taxable = paid × 10000 / (10000 + rate). The basis is stored as PRODUCT_SLAB. A 0% slab is stored as NIL_RATED; it covers nil-rated and exempt goods, which the returns tell apart.
+- BR-TAX-013: an ACTIVE product must have a slab. A DRAFT may be saved without one. A line for a product without a slab (only the 14 products left from before) uses the provisional 18%, stored as PROVISIONAL with the reason NO_GST_SLAB.
+- BR-TAX-014: the slabs are the ones the owner asked for. They were not checked against the current GST rate notifications. The rates are reported to have been restructured in September 2025 (mainly 5% and 18%, plus 40%), so whether 12% and 28% still apply needs a tax professional.
+
+Earlier rules, kept for history:
+
 - BR-TAX-004: a line's rate comes only from a VERIFIED rule for its HSN code (the SKU override first, then the product's), in force on the order's Indian date and matching its price band. Lower priority wins. Two matches on the same priority are ambiguous, so no rule is used.
 - BR-TAX-005: with no usable rule the line uses the provisional 18% and is stored as PROVISIONAL with the reason (NO_HSN, HSN_INACTIVE, NO_VERIFIED_RULE, AMBIGUOUS_RULES). Admin > GST & Tax lists what is still provisional.
 - BR-TAX-006: only an active Regular or Casual-taxable registration is used to charge GST. Composition and SEZ registrations need a tax professional's set-up, so lines from them keep the total but leave the components unknown.

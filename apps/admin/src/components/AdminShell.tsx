@@ -23,6 +23,7 @@ import {
     Store,
     Truck,
     Warehouse,
+    FileUp,
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -38,6 +39,7 @@ const NAV_ITEMS: Array<{ href: string; label: string; icon: typeof KeyRound; sup
     { href: '/tax', label: 'GST & Tax', icon: Landmark },
     { href: '/products', label: 'Inventory & SKUs', icon: Box },
     { href: '/products/new', label: 'Add Product', icon: PlusCircle },
+    { href: '/products/import', label: 'Bulk Import', icon: FileUp },
     { href: '/attributes', label: 'Category Attributes', icon: SlidersHorizontal },
     { href: '/warehouses', label: 'Warehouses', icon: Warehouse },
     { href: '/stock-transfers', label: 'Stock transfers', icon: ArrowLeftRight },

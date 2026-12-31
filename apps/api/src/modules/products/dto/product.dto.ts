@@ -2,6 +2,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -9,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   Min,
   ValidateNested,
@@ -16,6 +18,9 @@ import {
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ProductStatus } from '../../../database/entities/enums';
+
+/** HSN (goods) or SAC (services) code: 4, 6 or 8 digits. Empty is allowed (the field is optional). */
+export const HSN_SAC_PATTERN = /^(|\d{4}|\d{6}|\d{8})$/;
 
 export class ProductImageInputDto {
   @ApiProperty()
@@ -80,9 +85,10 @@ export class ProductVariantInputDto {
   @Min(1)
   weightGrams?: number | null;
 
-  @ApiPropertyOptional({ nullable: true, description: "HSN code for this SKU only, when it differs from the product's" })
+  @ApiPropertyOptional({ nullable: true, description: "HSN/SAC code for this SKU only, when it differs from the product's (4, 6 or 8 digits)" })
   @IsOptional()
   @IsString()
+  @Matches(HSN_SAC_PATTERN, { message: 'HSN/SAC code must be 4, 6 or 8 digits' })
   hsnCode?: string | null;
 
   @ApiPropertyOptional({ nullable: true, description: 'Why this SKU has its own HSN code (required with hsnCode)' })
@@ -219,10 +225,16 @@ export class CreateProductDto {
   @IsString()
   warrantySummary?: string;
 
-  @ApiPropertyOptional({ nullable: true, example: '6109', description: 'HSN code for GST; must exist in the HSN master. Omit to keep the current one.' })
+  @ApiPropertyOptional({ nullable: true, example: '6109', description: 'HSN/SAC code (4, 6 or 8 digits), printed on invoices. Omit to keep the current one.' })
   @IsOptional()
   @IsString()
+  @Matches(HSN_SAC_PATTERN, { message: 'HSN/SAC code must be 4, 6 or 8 digits' })
   hsnCode?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, enum: [0, 500, 1200, 1800, 2800], example: 1800, description: 'GST slab in basis points (1800 = 18%). Required for an ACTIVE product. Omit to keep the current one.' })
+  @IsOptional()
+  @IsIn([0, 500, 1200, 1800, 2800], { message: 'GST slab must be 0%, 5%, 12%, 18% or 28%' })
+  gstRateBps?: number | null;
 
   @ApiPropertyOptional({ default: false })
   @IsOptional()

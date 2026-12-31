@@ -6,8 +6,6 @@ import { Layers, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react';
 import {
   createAdminProduct,
   fetchCategories,
-  fetchHsnCodes,
-  HsnView,
   updateAdminProduct,
   uploadImageToApi,
 } from '@/lib/api-client';
@@ -76,12 +74,10 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
   const [warrantySummary, setWarrantySummary] = useState(
     initialProduct?.warrantySummary || '1 Year Manufacturer Warranty',
   );
-  // FR-TAX-001: HSN code from the HSN master (GST & Tax). Empty = provisional GST until set.
+  // FR-TAX-001 (owner decision 2026-12-31): HSN/SAC is typed in; GST comes from the chosen slab.
   const [hsnCode, setHsnCode] = useState(initialProduct?.hsnCode ?? '');
-  const [hsnCodes, setHsnCodes] = useState<HsnView[]>([]);
-  useEffect(() => {
-    if (token) fetchHsnCodes(token).then(setHsnCodes).catch(() => setHsnCodes([]));
-  }, [token]);
+  const [gstSlab, setGstSlab] = useState<string>(initialProduct?.gstRateBps == null ? '' : String(initialProduct.gstRateBps));
+  const hsnValid = /^(|\d{4}|\d{6}|\d{8})$/.test(hsnCode.trim());
 
   const [shipping, setShipping] = useState({
     deadWeightGrams: initialProduct?.deadWeightGrams ?? 500,
@@ -307,7 +303,8 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
         .filter(Boolean),
       returnPolicyDays,
       warrantySummary,
-      hsnCode: hsnCode || null,
+      hsnCode: hsnCode.trim() || null,
+      gstRateBps: gstSlab === '' ? null : Number(gstSlab),
       isFeatured: true,
       deadWeightGrams: Math.round(Number(shipping.deadWeightGrams)),
       lengthCm: Number(shipping.lengthCm),
@@ -930,25 +927,40 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
               </div>
               <div>
                 <label htmlFor="prod-hsn" className="block text-xs font-semibold text-brand-muted">
-                  HSN code (for GST)
+                  HSN/SAC code
+                </label>
+                <input
+                  id="prod-hsn"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={hsnCode}
+                  onChange={(e) => setHsnCode(e.target.value.replace(/\D/g, ''))}
+                  placeholder="e.g. 6109"
+                  aria-invalid={!hsnValid}
+                  className={`mt-1 h-10 w-full rounded-lg border px-3 font-mono text-sm ${hsnValid ? 'border-brand-border' : 'border-red-400'}`}
+                />
+                <p className={`mt-1 text-xs ${hsnValid ? 'text-brand-muted' : 'text-red-600'}`}>
+                  {hsnValid ? 'Printed on invoices. 4, 6 or 8 digits.' : 'Use 4, 6 or 8 digits.'}
+                </p>
+              </div>
+              <div>
+                <label htmlFor="prod-gst" className="block text-xs font-semibold text-brand-muted">
+                  GST slab
                 </label>
                 <select
-                  id="prod-hsn"
-                  value={hsnCode}
-                  onChange={(e) => setHsnCode(e.target.value)}
+                  id="prod-gst"
+                  value={gstSlab}
+                  onChange={(e) => setGstSlab(e.target.value)}
                   className="mt-1 h-10 w-full rounded-lg border border-brand-border bg-white px-3 text-sm"
                 >
-                  <option value="">Not set: provisional GST rate</option>
-                  {hsnCodes
-                    .filter((h) => h.isActive || h.code === hsnCode)
-                    .map((h) => (
-                      <option key={h.code} value={h.code}>
-                        {h.code} · {h.description.slice(0, 70)}
-                        {h.verifiedRuleCount ? '' : ' (no verified rule yet)'}
-                      </option>
-                    ))}
+                  <option value="">Not set (only allowed for drafts)</option>
+                  <option value="0">0% (nil-rated / exempt)</option>
+                  <option value="500">5%</option>
+                  <option value="1200">12%</option>
+                  <option value="1800">18%</option>
+                  <option value="2800">28%</option>
                 </select>
-                <p className="mt-1 text-xs text-brand-muted">Codes are added under GST &amp; Tax.</p>
+                <p className="mt-1 text-xs text-brand-muted">The selling price includes this GST; it is worked backwards after discounts.</p>
               </div>
             </div>
           </Card>

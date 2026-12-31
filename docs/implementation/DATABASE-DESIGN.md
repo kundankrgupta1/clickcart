@@ -67,3 +67,16 @@ Migrations `1798702878432-WarehouseInventoryTransfers` (additive) and `179870287
 - `stock_operations`: idempotency key (scoped), operation, sha256 of the request, stored result.
 - `stock_transfers`, `stock_transfer_items`, `stock_transfer_events`: workflow, per-SKU requested / dispatched / received / damaged / short counts (checked so they never exceed what was sent), GST treatment and document numbers fixed at dispatch, full history.
 - Backfill: state codes for the 3 warehouses (27, 29, 07); reserved deltas on the 2 existing order movements; one OPENING_BALANCE movement for each of the 656 stock rows (7,609 units in, net of the one shipped unit), so every row now equals the sum of its movements. The 326 older movements without a warehouse are left as they are and are outside the check.
+
+### Owner GST model and bulk import (2026-12-31)
+
+Migration `1798709530698-ProductGstSlab` (additive, with a controlled backfill):
+
+- `products.gst_rate_bps` smallint, null or one of 0, 500, 1200, 1800, 2800 (`chk_products_gst_slab`). `chk_products_hsn_format`: `hsn_code` is 4, 6 or 8 digits.
+- The foreign keys `fk_products_hsn` and `fk_product_variants_hsn` are dropped, so HSN/SAC is free text. `down()` puts them back. `hsn_codes`, `tax_rules` and `tax_rule_audit` and their rows are kept.
+- `gst_registrations`: `constitution`, `state_jurisdiction`, `central_jurisdiction` (nullable, as on the certificate).
+- Backfill: a product gets the slab of the VERIFIED rule for its HSN code when every SKU's price falls in that one rule's band. Result: 146 active products set (20 at 0%, 25 at 5%, 101 at 18%), 14 not set (11 without an HSN code, 3 in a price-band gap).
+
+Data change, not a migration (backup `clickcart-2026-12-31T-before-gop01`): registration 10KAKPK7555Q1ZX completed from the certificate; warehouse GOP-01 (Gopalganj Main Warehouse, 841427, state code 10, all categories, priority 40) created and linked to it.
+
+Bulk import writes nothing new to the schema. Stock arrives as RESTOCK ledger rows with `reference_type = 'product_import'`.

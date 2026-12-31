@@ -136,6 +136,8 @@ export interface Product {
   returnPolicyDays: number;
   warrantySummary: string | null;
   hsnCode?: string | null;
+  /** GST slab in basis points (1800 = 18%); null = not chosen yet. */
+  gstRateBps?: number | null;
   avgRating: string;
   reviewCount: number;
   isFeatured: boolean;

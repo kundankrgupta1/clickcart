@@ -80,6 +80,7 @@ describe('ProductsService dynamic category & subcategory specification validatio
         shortDescription: 'Sequinned georgette saree with unstitched blouse piece',
         description: 'Full description',
         basePriceCents: 249900,
+        gstRateBps: 500,
         specifications: {
           fabric: 'Georgette',
           blousePiece: 'Included (Unstitched 0.8m)',
@@ -97,5 +98,21 @@ describe('ProductsService dynamic category & subcategory specification validatio
         ],
       }),
     ).resolves.toBeDefined();
+
+    // FR-TAX-001: an ACTIVE product needs a GST slab; a draft may be saved without one.
+    const saree = (over: Record<string, unknown>) => ({
+      categoryId: 'cat-clothing',
+      subcategoryId: 'sub-sarees',
+      title: 'Plain Saree',
+      brand: 'Sangria',
+      shortDescription: 'Saree',
+      description: 'Full description',
+      basePriceCents: 99900,
+      specifications: { fabric: 'Georgette', blousePiece: 'Included (Unstitched 0.8m)', ornamentation: 'Sequinned', occasion: 'Festive & Wedding', careInstructions: 'Dry Clean Only' },
+      variants: [{ sku: 'SAR-PLN-FS', attributes: { color: 'Black', size: 'Free Size (5.5m + 0.8m Blouse)' }, priceCents: 99900 }],
+      ...over,
+    }) as any;
+    await expect(service.create(saree({}))).rejects.toThrow(/Choose a GST slab/);
+    await expect(service.create(saree({ status: 'DRAFT' }))).resolves.toBeDefined();
   });
 });

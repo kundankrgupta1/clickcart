@@ -118,3 +118,18 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - The calendar is not yet used for delivery estimates or allocation (Phase 5). Daily capacity is not enforced.
 - No separation of duties on approval. No stock-take (full count) workflow beyond per-SKU cycle counts.
 - The dev API (`npm run start:dev`) stopped responding after the Phase 4 files were added and did not rebuild; it needs a restart. Live endpoints and screens are therefore not checked yet.
+
+## Owner GST model and bulk import (2026-12-31, not committed)
+
+- GST: per-product HSN/SAC (text) and GST slab (0, 5, 12, 18, 28%), worked backwards after discounts. Category and price-band rules are no longer used. The GST & Tax page shows Readiness and Registrations only; the HSN and Rules tabs are hidden and their data kept.
+- Registration 10KAKPK7555Q1ZX completed from the certificate. New warehouse GOP-01 (Gopalganj) is linked to it.
+- Bulk import: Excel, CSV and PDF, with a review table, per-row errors and drafts for incomplete products. Stock goes into a chosen warehouse.
+- Fixed on the way: editing a GST registration in admin sent fields the API rejects, so every edit failed.
+
+### Known limits
+
+- GOP-01 has no stock yet, so no order is routed to it. DEL-01, BOM-01 and BLR-01 have no GST registration, so their lines keep the total but not the components.
+- 14 active products have no slab and use the provisional 18%: 10 sarees and the Cetaphil face wash (no HSN code), plus Levi's 511, Raymond Ethnix trousers and the Soch kurta (price-band gap).
+- The slabs follow the owner's list and were not checked against the current notifications (see BR-TAX-014).
+- PDF import reads the text layer only. Scanned invoices need OCR, which is not built. Supplier invoice prices are usually cost before GST, and the page says so.
+- Imported products have no photos and default shipping sizes (500 g, 20 × 15 × 5 cm).

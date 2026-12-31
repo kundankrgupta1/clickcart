@@ -73,12 +73,17 @@ export default function AdminProductsPage() {
                         Manage multi-variant stock counts, edit specifications, or remove discontinued products.
                     </p>
                 </div>
-                <Link href="/products/new">
-                    <Button>
-                        <Plus className="h-4 w-4" />
-                        Create Product
-                    </Button>
-                </Link>
+                <div className="flex gap-2">
+                    <Link href="/products/import">
+                        <Button variant="outline">Bulk import</Button>
+                    </Link>
+                    <Link href="/products/new">
+                        <Button>
+                            <Plus className="h-4 w-4" />
+                            Create Product
+                        </Button>
+                    </Link>
+                </div>
             </div>
 
             {statusMsg && (

@@ -1,12 +1,18 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { json, urlencoded } from 'express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response.interceptor';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // Body parsing is set up here so bulk product import can send up to 2,000 rows (about 5 MB);
+  // every other route keeps Express's 100 KB default.
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
+  app.use('/api/v1/admin/products/import', json({ limit: '5mb' }));
+  app.use(json());
+  app.use(urlencoded({ extended: true }));
 
   const rawCors =
     process.env.CORS_ORIGIN ||

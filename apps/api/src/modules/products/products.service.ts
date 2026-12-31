@@ -281,7 +281,8 @@ export class ProductsService {
     const activeSchema = subcategory?.attributeSchema?.length ? subcategory.attributeSchema : category.attributeSchema ?? [];
     const schemaOwnerName = subcategory ? `${category.name} → ${subcategory.name}` : category.name;
     this.assertCatalogueRules(schemaOwnerName, activeSchema, dto);
-    await this.assertHsn(dto);
+    this.assertHsn(dto);
+    this.assertGstSlab(dto.status ?? ProductStatus.ACTIVE, dto.gstRateBps ?? null);
 
     const slug = this.slugify(dto.slug || `${dto.brand}-${dto.title}`);
 
@@ -307,6 +308,7 @@ export class ProductsService {
         returnPolicyDays: dto.returnPolicyDays ?? 30,
         warrantySummary: dto.warrantySummary ?? null,
         hsnCode: dto.hsnCode?.trim() || null,
+        gstRateBps: dto.gstRateBps ?? null,
         isFeatured: dto.isFeatured ?? false,
         ...this.shippingProfile(dto),
       });
@@ -376,7 +378,8 @@ export class ProductsService {
     const activeSchema = subcategory?.attributeSchema?.length ? subcategory.attributeSchema : category.attributeSchema ?? [];
     const schemaOwnerName = subcategory ? `${category.name} → ${subcategory.name}` : category.name;
     this.assertCatalogueRules(schemaOwnerName, activeSchema, dto);
-    await this.assertHsn(dto);
+    this.assertHsn(dto);
+    this.assertGstSlab(dto.status ?? existing.status, dto.gstRateBps === undefined ? existing.gstRateBps : dto.gstRateBps);
 
     return this.dataSource.transaction(async (manager) => {
       await manager.update(Product, id, {
@@ -397,6 +400,7 @@ export class ProductsService {
         returnPolicyDays: dto.returnPolicyDays ?? 30,
         warrantySummary: dto.warrantySummary ?? null,
         hsnCode: dto.hsnCode === undefined ? existing.hsnCode : dto.hsnCode?.trim() || null,
+        gstRateBps: dto.gstRateBps === undefined ? existing.gstRateBps : dto.gstRateBps,
         isFeatured: dto.isFeatured ?? false,
         ...this.shippingProfile(dto, existing),
       });
@@ -570,22 +574,22 @@ export class ProductsService {
     };
   }
 
-  /** FR-TAX-001: HSN codes must exist in the HSN master and be active; a SKU override needs a reason. */
-  private async assertHsn(dto: { hsnCode?: string | null; variants?: Array<{ sku?: string; hsnCode?: string | null; hsnOverrideReason?: string | null }> }) {
-    const codes = new Set<string>();
-    const problems: string[] = [];
-    if (dto.hsnCode?.trim()) codes.add(dto.hsnCode.trim());
-    for (const v of dto.variants ?? []) {
-      if (!v.hsnCode?.trim()) continue;
-      codes.add(v.hsnCode.trim());
-      if (!v.hsnOverrideReason?.trim()) problems.push(`SKU ${v.sku ?? ''}: say why it has its own HSN code.`);
-    }
-    if (codes.size) {
-      const found = await this.dataSource.query(`SELECT code FROM hsn_codes WHERE code = ANY($1) AND is_active`, [[...codes]]);
-      const ok = new Set(found.map((r: { code: string }) => r.code));
-      for (const c of codes) if (!ok.has(c)) problems.push(`HSN code ${c} is not in the HSN master, or is switched off. Add it under GST & Tax first.`);
-    }
+  /**
+   * FR-TAX-001 (owner decision 2026-12-31): HSN/SAC is free text checked only for its format (the
+   * DTO checks 4, 6 or 8 digits); the HSN master is no longer consulted. A SKU override needs a reason.
+   */
+  private assertHsn(dto: { variants?: Array<{ sku?: string; hsnCode?: string | null; hsnOverrideReason?: string | null }> }) {
+    const problems = (dto.variants ?? [])
+      .filter((v) => v.hsnCode?.trim() && !v.hsnOverrideReason?.trim())
+      .map((v) => `SKU ${v.sku ?? ''}: say why it has its own HSN/SAC code.`);
     if (problems.length) throw new BadRequestException(problems);
+  }
+
+  /** FR-TAX-001: an ACTIVE product needs a GST slab, because its tax is worked out from it. Drafts may wait. */
+  private assertGstSlab(status: ProductStatus, gstRateBps: number | null) {
+    if (status === ProductStatus.ACTIVE && gstRateBps == null) {
+      throw new BadRequestException('Choose a GST slab (0%, 5%, 12%, 18% or 28%) before making the product active, or save it as a draft.');
+    }
   }
 
   /** FR-SKU-001: combinations for the chosen option values; existing ones are marked. Saves nothing. */

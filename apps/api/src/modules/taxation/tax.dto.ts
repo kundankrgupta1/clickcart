@@ -32,6 +32,24 @@ export class GstRegistrationInput {
   @ApiProperty({ enum: GstRegistrationStatus })
   @IsEnum(GstRegistrationStatus)
   status: GstRegistrationStatus;
+
+  @ApiPropertyOptional({ example: 'Proprietorship' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  constitution?: string | null;
+
+  @ApiPropertyOptional({ example: 'Bihar | Division: Saran | Circle: Gopalganj' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  stateJurisdiction?: string | null;
+
+  @ApiPropertyOptional({ example: 'CBIC | Zone: Ranchi | Commissionerate: Patna II | Division: Vaishali | Range: Gopalganj' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  centralJurisdiction?: string | null;
 }
 
 export class WarehouseRegistrationInput {

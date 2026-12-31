@@ -147,3 +147,20 @@ WMS (own warehouse only):
 - Stock rows and movements include the new buckets and deltas.
 - `GET /api/v1/wms/transfers`, `GET /api/v1/wms/transfers/:id` (INVENTORY, DISPATCHER): only transfers from or to this warehouse.
 - `POST /api/v1/wms/transfers/:id/dispatch` (DISPATCHER, source only; 403 otherwise), `POST /api/v1/wms/transfers/:id/receive` (INVENTORY, destination only).
+
+## GST slab and bulk import (2026-12-31)
+
+### Admin product create and update (changed)
+`gstRateBps`: null or one of 0, 500, 1200, 1800, 2800. It is required when the product is ACTIVE, otherwise 400 "Choose a GST slab…". `hsnCode` (product and SKU): 4, 6 or 8 digits; the HSN master is no longer consulted.
+
+### Admin GST registrations (changed)
+Create and update accept `constitution`, `stateJurisdiction` and `centralJurisdiction` (optional, up to 60, 255 and 255 characters). `GET /admin/tax/coverage` now returns `withoutGstSlab` and `withoutHsn` (in place of `inactiveHsn` and `withoutVerifiedRule`); products are listed with the reason `NO_GST_SLAB` or `NO_HSN`.
+
+### Order line tax (changed)
+`basis` may be `PRODUCT_SLAB`; `reason` may be `NO_GST_SLAB`; `taxRuleId` is null for new lines.
+
+### Bulk import (new, central admin; 401 without a token)
+- `GET /admin/products/import/template`: the column names and an example row.
+- `POST /admin/products/import/validate`, body `{ rows: ImportRow[1..2000], warehouseId?, publishComplete? = true }`. Every cell is text. Saves nothing. Returns `rows[]` (`status` OK or ERROR, `errors[]`, `warnings[]`), `products[]` (`status` ACTIVE or DRAFT, `draftReasons[]`) and `summary`.
+- `POST /admin/products/import/commit`: the same body. Checks again, then creates each product in its own transaction. Rows with errors are skipped, and a product whose save fails is reported on its rows. Returns the validate fields plus `created[]` (`productId`, `status`, `skus`, `units`). Re-sending the same rows creates nothing, because the SKUs already exist.
+- These routes alone accept JSON bodies up to 5 MB; others keep 100 KB.

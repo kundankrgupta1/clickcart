@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
-import { GstRegistration, GstRegistrationStatus, GstRegistrationType, HsnCode, TaxRule, TaxRuleStatus, Warehouse } from '../../database/entities';
-import { indiaDate, LineTaxResult, placeOfSupplyForDelivery, RuleLike, SupplyContext, taxLine } from './gst-engine';
+import { GstRegistration, GstRegistrationStatus, GstRegistrationType, TaxRule, Warehouse } from '../../database/entities';
+import { indiaDate, LineTaxResult, placeOfSupplyForDelivery, RuleLike, slabLineTax, SupplyContext } from './gst-engine';
 import { PROVISIONAL_GST_RATE_BPS } from './gst-inclusive';
 
 export interface TaxLineInput {
   key: string;
   hsnCode: string | null;
+  /** The product's GST slab in basis points; null when not chosen yet. */
+  gstRateBps: number | null;
   /** What the customer pays for the line after discounts (prices include GST, decision B2). */
   amountPaise: number;
   quantity: number;
@@ -40,8 +42,9 @@ export const toRuleLike = (r: TaxRule): RuleLike => ({
 });
 
 /**
- * FR-TAX-001: works out GST for order lines from the HSN master, VERIFIED tax rules, the supplying
- * warehouse's GST registration and the place of supply. Shipping is not taxed here (master §18: no
+ * FR-TAX-001: works out GST for order lines from each product's own GST slab (owner decision
+ * 2026-12-31; HSN rules are no longer used), the supplying warehouse's GST registration and the
+ * place of supply. Shipping is not taxed here (master §18: no
  * flat assumption for shipping; its treatment needs a tax professional).
  */
 @Injectable()
@@ -50,23 +53,15 @@ export class TaxService {
 
   async taxLines(lines: TaxLineInput[], deliveryState: string | null | undefined, at: Date, manager?: EntityManager): Promise<TaxedLine[]> {
     const m = manager ?? this.dataSource.manager;
-    const codes = [...new Set(lines.map((l) => l.hsnCode).filter((c): c is string => Boolean(c)))];
     const warehouseIds = [...new Set(lines.map((l) => l.warehouseId).filter((w): w is string => Boolean(w)))];
-
-    const [hsn, rules, warehouses] = await Promise.all([
-      codes.length ? m.find(HsnCode, { where: { code: In(codes) } }) : Promise.resolve([] as HsnCode[]),
-      codes.length ? m.find(TaxRule, { where: { hsnCode: In(codes), status: TaxRuleStatus.VERIFIED } }) : Promise.resolve([] as TaxRule[]),
-      warehouseIds.length ? m.find(Warehouse, { where: { id: In(warehouseIds) } }) : Promise.resolve([] as Warehouse[]),
-    ]);
+    const warehouses = warehouseIds.length ? await m.find(Warehouse, { where: { id: In(warehouseIds) } }) : [];
     const regIds = [...new Set(warehouses.map((w) => w.gstRegistrationId).filter((x): x is string => Boolean(x)))];
     const regs = regIds.length ? await m.find(GstRegistration, { where: { id: In(regIds) } }) : [];
 
-    const active = new Set(hsn.filter((h) => h.isActive).map((h) => h.code));
-    const ruleLikes = rules.map(toRuleLike);
     const regById = new Map(regs.map((r) => [r.id, r]));
     const regByWarehouse = new Map(warehouses.map((w) => [w.id, w.gstRegistrationId ? regById.get(w.gstRegistrationId) ?? null : null]));
     const placeOfSupplyCode = placeOfSupplyForDelivery(deliveryState);
-    const date = indiaDate(at);
+    void at; // rates are the product's current slab; `at` is kept for the call contract
 
     return lines.map((l) => {
       const reg = l.warehouseId ? regByWarehouse.get(l.warehouseId) ?? null : null;
@@ -76,11 +71,10 @@ export class TaxService {
         supplierGap: usable ? null : reg ? 'REGISTRATION_NOT_USABLE' : 'NO_GST_REGISTRATION',
         placeOfSupplyCode,
       };
-      const result = taxLine(
-        { hsnCode: l.hsnCode, hsnActive: l.hsnCode ? active.has(l.hsnCode) : false, amountPaise: l.amountPaise, quantity: l.quantity },
-        ruleLikes,
+      const result = slabLineTax(
+        { gstRateBps: l.gstRateBps, amountPaise: l.amountPaise },
         supply,
-        { inclusive: true, date, provisionalRateBps: PROVISIONAL_GST_RATE_BPS },
+        { inclusive: true, provisionalRateBps: PROVISIONAL_GST_RATE_BPS },
       );
       return {
         ...result,

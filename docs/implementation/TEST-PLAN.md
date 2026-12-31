@@ -119,3 +119,16 @@ A disposable PostgreSQL database for tests (for example, the `docker-compose.yml
 - Integration (`scratchpad/p4/phase4-integration.ts`, real database, one transaction rolled back, each service transaction a savepoint): **30 of 30 passed**. Covers create with idempotency (same key same body → same transfer; different body → 409), approve reserving once on retry, dispatch refused without the tax confirmation, cross-warehouse permission (403), partial dispatch releasing the rest, receipt with damaged units and a retried receipt applied once, over-receipt refused, close with shortage, event history, cancel releasing the reservation, over-reservation refused, damage / quarantine / inspection / write-off / courier return buckets, order reserve / ship / release on the rewritten primitives, and the reconciliation report balancing. Nothing was left behind.
 - After the migrations: all 656 stock rows reconcile with the ledger; variant totals equal warehouse rows.
 - Not tested: the live HTTP endpoints (the dev API did not restart after the change; see status), concurrent duplicate requests, and every screen (admin Warehouses, Stock transfers, WMS Inventory Condition, WMS Transfers) in a browser.
+
+## GST slab and bulk import checks (2026-12-31)
+
+All run on this machine; none needs a browser.
+
+- Jest, whole API, one worker at a time: 15 suites, 155 tests, all pass. New: 6 slab tests in gst-engine.spec; 11 import-rules tests; a products.service test (ACTIVE needs a slab, DRAFT does not).
+- Import integration (real database, one transaction rolled back): 13/13. It covers: validate saves nothing; a bad category and an existing SKU are skipped without blocking good rows; a complete row becomes ACTIVE and an incomplete one DRAFT; 12 units are received into GOP-01 with a product_import ledger row; a second import of the same rows creates nothing; GOP-01 → Bihar gives CGST 90 + SGST 90 on ₹1,180 and → Uttar Pradesh gives IGST 180; after a 10% discount ₹1,062 gives taxable 900 and tax 162; the stock ledger still reconciles.
+- Phase 3 pricing integration, updated to the slab model: all pass (the slab is used, CGST/SGST or IGST, NO_GST_SLAB is provisional and flagged on the quote).
+- Phase 4 integration: 30/30.
+- Live read-only quotes through TaxService for GOP-01: Bihar CGST + SGST, Karnataka IGST, no slab gives PROVISIONAL / NO_GST_SLAB, DEL-01 gives NO_GST_REGISTRATION.
+- Browser parsers in Node (real SheetJS 0.20.3 and pdf.js 4.10.38): 13/13. Covers an invoice PDF with headings and an Amount column, a price list without headings, a text-free PDF (refused), a sheet with the header on row 2 and a blank row, a sheet starting at row 3, and a CSV with a quoted comma.
+- Dev servers: `/products/import` compiles (HTTP 200); the live API answers 401 on the import routes, so they are registered.
+- **Not run:** the import page, editor and GST & Tax tabs in a browser; validate and commit over HTTP with an admin token; a real supplier invoice.

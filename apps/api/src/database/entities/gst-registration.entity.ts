@@ -45,6 +45,18 @@ export class GstRegistration {
   @Column({ name: 'registered_address', type: 'text' })
   registeredAddress: string;
 
+  /** Constitution of business as on the certificate, e.g. Proprietorship. */
+  @Column({ type: 'varchar', length: 60, nullable: true })
+  constitution: string | null;
+
+  /** State jurisdiction as on the certificate, e.g. "Bihar | Division: Saran | Circle: Gopalganj". */
+  @Column({ name: 'state_jurisdiction', type: 'varchar', length: 255, nullable: true })
+  stateJurisdiction: string | null;
+
+  /** Central (CBIC) jurisdiction as on the certificate. */
+  @Column({ name: 'central_jurisdiction', type: 'varchar', length: 255, nullable: true })
+  centralJurisdiction: string | null;
+
   @Column({ name: 'registration_type', type: 'enum', enum: GstRegistrationType, enumName: 'gst_registration_type', default: GstRegistrationType.REGULAR })
   registrationType: GstRegistrationType;
 

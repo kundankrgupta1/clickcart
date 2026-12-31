@@ -1,17 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
-import { HsnPanel, ReadinessPanel, RegistrationsPanel, RulesPanel } from '@/components/tax/TaxPanels';
+import { ReadinessPanel, RegistrationsPanel } from '@/components/tax/TaxPanels';
 
-type Tab = 'readiness' | 'registrations' | 'hsn' | 'rules';
+// The HSN master and tax-rule tabs are hidden since 2026-12-31: GST now comes from each product's
+// own slab. Their tables and data are kept; HsnPanel and RulesPanel remain in TaxPanels.tsx.
+type Tab = 'readiness' | 'registrations';
 const TABS: Array<{ id: Tab; name: string }> = [
   { id: 'readiness', name: 'Readiness' },
   { id: 'registrations', name: 'GST registrations' },
-  { id: 'hsn', name: 'HSN codes' },
-  { id: 'rules', name: 'Tax rules' },
 ];
 
-/** FR-TAX-001: GST registrations, HSN master and verified tax rules. */
+/** FR-TAX-001: GST registrations and readiness; rates are set per product (GST slab). */
 export default function TaxPage() {
   const [tab, setTab] = useState<Tab>('readiness');
   return (
@@ -19,7 +19,7 @@ export default function TaxPage() {
       <div>
         <h1 className="text-2xl font-bold text-brand-ink">GST &amp; Tax</h1>
         <p className="text-sm text-brand-muted">
-          Prices include GST. Each order line works its GST out from a verified rule for the product&apos;s HSN code, the warehouse&apos;s GST registration and the delivery state.
+          Prices include GST. Each order line works its GST backwards from the product&apos;s GST slab (set in the product editor), after discounts. The supplying warehouse&apos;s GST registration and the delivery state decide CGST + SGST or IGST.
         </p>
       </div>
       <div role="tablist" className="flex flex-wrap gap-1 border-b border-brand-border">
@@ -37,8 +37,6 @@ export default function TaxPage() {
       </div>
       {tab === 'readiness' && <ReadinessPanel onGo={setTab} />}
       {tab === 'registrations' && <RegistrationsPanel />}
-      {tab === 'hsn' && <HsnPanel />}
-      {tab === 'rules' && <RulesPanel />}
     </div>
   );
 }

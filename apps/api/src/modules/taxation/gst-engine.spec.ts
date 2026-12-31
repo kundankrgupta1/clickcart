@@ -1,4 +1,4 @@
-import { checkGstin, conflictingRules, indiaDate, lineTax, placeOfSupplyForDelivery, ruleProblems, RuleLike, selectRule, taxLine } from './gst-engine';
+import { checkGstin, conflictingRules, indiaDate, lineTax, placeOfSupplyForDelivery, ruleProblems, RuleLike, selectRule, slabLineTax, taxLine } from './gst-engine';
 import { stateCodeFor, usesUtgst } from './gst-states';
 
 /** Independent check-character calculation, so the test does not reuse the code it tests. */
@@ -177,5 +177,41 @@ describe('Tax on an order line', () => {
   it('dates rules by the Indian calendar', () => {
     expect(indiaDate(new Date('2026-12-31T19:00:00Z'))).toBe('2027-01-01');
     expect(indiaDate(new Date('2026-12-31T18:00:00Z'))).toBe('2026-12-31');
+  });
+});
+
+describe('Tax from the product GST slab (owner decision 2026-12-31)', () => {
+  const bihar = { supplierStateCode: '10', supplierGap: null, placeOfSupplyCode: '10' };
+  const opts = { inclusive: true, provisionalRateBps: 1800 };
+
+  it('works GST backwards from the inclusive price and splits CGST + SGST within Bihar', () => {
+    expect(slabLineTax({ gstRateBps: 1800, amountPaise: 118000 }, bihar, opts)).toMatchObject({
+      basis: 'PRODUCT_SLAB', reason: null, ruleId: null, rateBps: 1800, taxablePaise: 100000, taxPaise: 18000, cgstPaise: 9000, sgstPaise: 9000, igstPaise: 0, componentsKnown: true,
+    });
+  });
+
+  it('charges IGST when the delivery is outside Bihar', () => {
+    expect(slabLineTax({ gstRateBps: 500, amountPaise: 105000 }, { ...bihar, placeOfSupplyCode: '29' }, opts)).toMatchObject({ igstPaise: 5000, cgstPaise: 0, sgstPaise: 0 });
+  });
+
+  it('uses every slab, including 12% and 28%, and records 0% as nil-rated', () => {
+    expect(slabLineTax({ gstRateBps: 1200, amountPaise: 112000 }, bihar, opts).taxablePaise).toBe(100000);
+    expect(slabLineTax({ gstRateBps: 2800, amountPaise: 128000 }, bihar, opts).taxablePaise).toBe(100000);
+    expect(slabLineTax({ gstRateBps: 0, amountPaise: 50000 }, bihar, opts)).toMatchObject({ classification: 'NIL_RATED', taxPaise: 0, taxablePaise: 50000, reason: null });
+  });
+
+  it('is provisional, flagged NO_GST_SLAB, when the product has no slab', () => {
+    expect(slabLineTax({ gstRateBps: null, amountPaise: 118000 }, bihar, opts)).toMatchObject({ basis: 'PROVISIONAL', reason: 'NO_GST_SLAB', rateBps: 1800 });
+    expect(slabLineTax({ gstRateBps: 700, amountPaise: 118000 }, bihar, opts).reason).toBe('NO_GST_SLAB');
+  });
+
+  it('has no price-band dead zone: the same slab applies at any price', () => {
+    for (const price of [99900, 289900, 279900, 2500000]) {
+      expect(slabLineTax({ gstRateBps: 500, amountPaise: price }, bihar, opts).basis).toBe('PRODUCT_SLAB');
+    }
+  });
+
+  it('keeps the total but not the components without a supplying registration', () => {
+    expect(slabLineTax({ gstRateBps: 1800, amountPaise: 118000 }, { supplierStateCode: null, supplierGap: 'NO_GST_REGISTRATION', placeOfSupplyCode: '10' }, opts)).toMatchObject({ basis: 'PRODUCT_SLAB', reason: 'NO_GST_REGISTRATION', taxPaise: 18000, componentsKnown: false });
   });
 });

@@ -30,7 +30,9 @@ export type ProvisionalReason =
   | 'NO_HSN'
   | 'HSN_INACTIVE'
   | 'NO_VERIFIED_RULE'
-  | 'AMBIGUOUS_RULES';
+  | 'AMBIGUOUS_RULES'
+  /** The product has no GST slab chosen yet. */
+  | 'NO_GST_SLAB';
 
 export type SupplyGap = 'NO_GST_REGISTRATION' | 'REGISTRATION_NOT_USABLE' | 'UNKNOWN_PLACE_OF_SUPPLY';
 
@@ -227,7 +229,8 @@ export function placeOfSupplyForDelivery(deliveryState: string | null | undefine
 }
 
 export interface LineTaxResult extends TaxComponents {
-  basis: 'VERIFIED_RULE' | 'PROVISIONAL';
+  /** PRODUCT_SLAB: the admin's slab on the product (current). VERIFIED_RULE: HSN rules (before 2026-12-31). */
+  basis: 'PRODUCT_SLAB' | 'VERIFIED_RULE' | 'PROVISIONAL';
   /** Why the basis is provisional or the components are unknown; null when nothing is missing. */
   reason: ProvisionalReason | SupplyGap | null;
   ruleId: string | null;
@@ -238,6 +241,45 @@ export interface LineTaxResult extends TaxComponents {
   componentsKnown: boolean;
 }
 
+/** GST slabs an admin can choose, in basis points. */
+export const GST_SLABS_BPS = [0, 500, 1200, 1800, 2800] as const;
+
+/**
+ * GST for one line from the product's own slab (owner decision 2026-12-31). The price includes
+ * GST, so taxable = paid × 10000 / (10000 + rate), after discounts. A 0% slab records the line as
+ * NIL_RATED (nil-rated or exempt: the returns distinguish them). With no slab chosen the line is
+ * taxed at the provisional rate and flagged NO_GST_SLAB. Components (CGST + SGST / UTGST, or IGST)
+ * need the supplying registration's state and the place of supply.
+ */
+export function slabLineTax(
+  line: { gstRateBps: number | null; amountPaise: number },
+  supply: SupplyContext,
+  opts: { inclusive: boolean; provisionalRateBps: number },
+): LineTaxResult {
+  const known = line.gstRateBps != null && (GST_SLABS_BPS as readonly number[]).includes(line.gstRateBps);
+  const rateBps = known ? line.gstRateBps! : opts.provisionalRateBps;
+  const classification: Classification = rateBps === 0 ? 'NIL_RATED' : 'TAXABLE';
+  let reason: LineTaxResult['reason'] = known ? null : 'NO_GST_SLAB';
+  let split: { intraState: boolean; utgst: boolean } | null = null;
+  if (supply.supplierStateCode && supply.placeOfSupplyCode) {
+    const intraState = supply.supplierStateCode === supply.placeOfSupplyCode;
+    split = { intraState, utgst: intraState && usesUtgst(supply.placeOfSupplyCode) };
+  } else if (!reason) {
+    reason = supply.supplierGap ?? 'UNKNOWN_PLACE_OF_SUPPLY';
+  }
+  return {
+    ...lineTax(line.amountPaise, { classification, rateBps, cessBps: 0 }, { inclusive: opts.inclusive, split }),
+    basis: known ? 'PRODUCT_SLAB' : 'PROVISIONAL',
+    reason,
+    ruleId: null,
+    classification,
+    rateBps,
+    cessBps: 0,
+    componentsKnown: split !== null,
+  };
+}
+
+/** HSN-rule based line tax (used before 2026-12-31; kept for the rule tests and history). */
 export function taxLine(
   line: { hsnCode: string | null; hsnActive: boolean; amountPaise: number; quantity: number },
   rules: RuleLike[],

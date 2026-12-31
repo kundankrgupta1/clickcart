@@ -94,6 +94,7 @@ export class PricingService {
       lines.map((l) => ({
         key: l.key,
         hsnCode: l.variant.hsnCode ?? l.variant.product.hsnCode ?? null,
+        gstRateBps: l.variant.product.gstRateBps ?? null,
         amountPaise: byKey.get(l.key)!.netCents,
         quantity: l.quantity,
         warehouseId: l.warehouseId,

@@ -7,8 +7,8 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Check,
 } from 'typeorm';
-import { HsnCode } from './tax-rule.entity';
 import { APlusBlock, ProductStatus } from './enums';
 import { numericTransformer } from './numeric.transformer';
 import { Category } from './category.entity';
@@ -18,7 +18,12 @@ import { ProductVariant } from './product-variant.entity';
 import { ProductReview } from './product-review.entity';
 import { ProductQuestion } from './product-question.entity';
 
+/** GST slabs an admin can choose for a product, in basis points (0%, 5%, 12%, 18%, 28%). */
+export const GST_SLABS_BPS = [0, 500, 1200, 1800, 2800] as const;
+
 @Entity('products')
+@Check('chk_products_gst_slab', '"gst_rate_bps" IS NULL OR "gst_rate_bps" IN (0, 500, 1200, 1800, 2800)')
+@Check('chk_products_hsn_format', `"hsn_code" IS NULL OR "hsn_code" ~ '^([0-9]{4}|[0-9]{6}|[0-9]{8})$'`)
 export class Product {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -83,12 +88,16 @@ export class Product {
   warrantySummary: string | null;
 
   /** HSN code used for GST (FR-TAX-001). NULL until an admin assigns one. */
+/** HSN (goods) or SAC (services) code, entered by the admin: 4, 6 or 8 digits. */
   @Column({ name: 'hsn_code', type: 'varchar', length: 8, nullable: true })
   hsnCode: string | null;
 
-  @ManyToOne(() => HsnCode, { onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'hsn_code', foreignKeyConstraintName: 'fk_products_hsn' })
-  hsn?: HsnCode | null;
+  /**
+   * GST slab chosen by the admin, basis points. Prices include GST: the tax is worked backwards
+   * from what the customer pays at this rate. NULL = not set yet (the line is taxed provisionally).
+   */
+  @Column({ name: 'gst_rate_bps', type: 'smallint', nullable: true })
+  gstRateBps: number | null;
 
   @Column({ name: 'avg_rating', type: 'numeric', precision: 3, scale: 2, default: 0 })
   avgRating: string;

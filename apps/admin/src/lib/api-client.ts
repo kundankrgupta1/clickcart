@@ -763,11 +763,18 @@ export interface GstRegistrationInput {
   registeredAddress: string;
   registrationType: GstRegistrationType;
   status: GstRegistrationStatus;
+  /** As on the certificate, e.g. Proprietorship. */
+  constitution?: string | null;
+  stateJurisdiction?: string | null;
+  centralJurisdiction?: string | null;
 }
 
-export interface GstRegistrationView extends Required<Omit<GstRegistrationInput, 'tradeName'>> {
+export interface GstRegistrationView extends Required<Omit<GstRegistrationInput, 'tradeName' | 'constitution' | 'stateJurisdiction' | 'centralJurisdiction'>> {
   id: string;
   tradeName: string | null;
+  constitution: string | null;
+  stateJurisdiction: string | null;
+  centralJurisdiction: string | null;
   pan: string;
   stateCode: string;
   stateName: string | null;
@@ -819,13 +826,12 @@ export interface TaxCoverage {
   date: string;
   activeProducts: number;
   withoutHsn: number;
-  inactiveHsn: number;
-  withoutVerifiedRule: number;
+  withoutGstSlab: number;
   warehousesWithoutRegistration: number;
   activeWarehouses: number;
   registrations: number;
   ready: boolean;
-  products: Array<{ id: string; title: string; brand: string; hsnCode: string | null; categoryName: string; reason: 'NO_HSN' | 'NO_VERIFIED_RULE' }>;
+  products: Array<{ id: string; title: string; brand: string; hsnCode: string | null; gstRateBps: number | null; categoryName: string; reason: 'NO_HSN' | 'NO_GST_SLAB' }>;
   warehouses: Array<{ id: string; name: string; code: string; state: string; stateCode: string | null; gstRegistrationId: string | null }>;
 }
 
@@ -1041,3 +1047,61 @@ export interface ReconciliationReport {
 }
 export const fetchReconciliation = (token?: string | null) =>
   apiFetch<ReconciliationReport>('/api/v1/admin/inventory/reconciliation', {}, token);
+
+// ---------------------------------------------------------------- bulk product import (FR-CAT-IMPORT)
+
+/** One row to import. Every cell is text, as read from the file or typed in the review table. */
+export interface ImportRow {
+  rowNumber: number;
+  title?: string;
+  category?: string;
+  brand?: string;
+  sku?: string;
+  sellingPrice?: string;
+  mrp?: string;
+  stockQty?: string;
+  hsnCode?: string;
+  gstSlab?: string;
+  description?: string;
+  attributes?: string;
+}
+
+export interface ImportRowResult {
+  rowNumber: number;
+  sku: string | null;
+  title: string | null;
+  status: 'OK' | 'ERROR';
+  errors: string[];
+  warnings: string[];
+  productKey: string | null;
+}
+
+export interface ImportPlanView {
+  rows: ImportRowResult[];
+  products: Array<{
+    key: string;
+    title: string;
+    brand: string;
+    categoryName: string;
+    status: 'ACTIVE' | 'DRAFT';
+    draftReasons: string[];
+    gstRateBps: number | null;
+    hsnCode: string | null;
+    basePriceCents: number;
+    rows: Array<{ rowNumber: number; sku: string; stockQty: number }>;
+  }>;
+  summary: { rows: number; validRows: number; errorRows: number; products: number; active: number; drafts: number; units: number; skus?: number };
+  warehouse: { id: string; code: string; name: string } | null;
+  created?: Array<{ productId: string; title: string; status: 'ACTIVE' | 'DRAFT'; skus: string[]; units: number }>;
+}
+
+export interface ImportRequest {
+  rows: ImportRow[];
+  warehouseId?: string;
+  publishComplete?: boolean;
+}
+
+export const validateProductImport = (body: ImportRequest, token?: string | null) =>
+  apiFetch<ImportPlanView>('/api/v1/admin/products/import/validate', { method: 'POST', body: JSON.stringify(body) }, token);
+export const commitProductImport = (body: ImportRequest, token?: string | null) =>
+  apiFetch<ImportPlanView>('/api/v1/admin/products/import/commit', { method: 'POST', body: JSON.stringify(body) }, token);

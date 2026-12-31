@@ -51,7 +51,7 @@ const toPaise = (v: string) => (v.trim() === '' || Number.isNaN(Number(v)) ? nul
 
 // ---------------------------------------------------------------- readiness
 
-export function ReadinessPanel({ onGo }: { onGo: (tab: 'registrations' | 'hsn' | 'rules') => void }) {
+export function ReadinessPanel({ onGo }: { onGo: (tab: 'registrations') => void }) {
   const { token } = useAdminAuth();
   const [c, setC] = useState<TaxCoverage | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
@@ -63,26 +63,25 @@ export function ReadinessPanel({ onGo }: { onGo: (tab: 'registrations' | 'hsn' |
   const steps = [
     { done: c.registrations > 0, text: `GST registrations entered: ${c.registrations}`, tab: 'registrations' as const },
     { done: c.warehousesWithoutRegistration === 0, text: `Active warehouses without a GST registration: ${c.warehousesWithoutRegistration} of ${c.activeWarehouses}`, tab: 'registrations' as const },
-    { done: c.withoutHsn === 0, text: `Active products without an HSN code: ${c.withoutHsn} of ${c.activeProducts}`, tab: 'hsn' as const },
-    { done: c.inactiveHsn === 0, text: `Products using a switched-off HSN code: ${c.inactiveHsn}`, tab: 'hsn' as const },
-    { done: c.withoutVerifiedRule === 0, text: `Products whose HSN code has no verified rule in force today: ${c.withoutVerifiedRule}`, tab: 'rules' as const },
+    { done: c.withoutGstSlab === 0, text: `Active products without a GST slab: ${c.withoutGstSlab} of ${c.activeProducts}`, tab: null },
+    { done: c.withoutHsn === 0, text: `Active products without an HSN/SAC code (needed on invoices): ${c.withoutHsn} of ${c.activeProducts}`, tab: null },
   ];
   return (
     <div className="space-y-4">
       <Card className={`p-5 ${c.ready ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
         <p className="text-sm font-semibold text-brand-ink">
           {c.ready
-            ? 'Every order line gets GST from a verified rule and a GST registration.'
+            ? 'Every active product has a GST slab and every warehouse a GST registration.'
             : 'Until every step below is done, the lines it affects use the provisional 18% rate. Those lines are marked "provisional" in the order, so they can be found later.'}
         </p>
-        <p className="mt-1 text-xs text-brand-muted">Checked for {c.date}. Rates come only from rules a tax professional has verified; nothing here is filled in automatically.</p>
+        <p className="mt-1 text-xs text-brand-muted">Checked for {c.date}. Each product&apos;s GST slab is chosen by an admin in the product editor or the bulk upload; nothing is filled in automatically.</p>
       </Card>
       <Card className="divide-y divide-brand-border">
         {steps.map((s) => (
           <div key={s.text} className="flex items-center gap-3 p-4">
             {s.done ? <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden /> : <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden />}
             <span className="flex-1 text-sm text-brand-ink">{s.text}</span>
-            {!s.done && (
+            {!s.done && s.tab && (
               <Button size="sm" variant="outline" onClick={() => onGo(s.tab)}>
                 Fix
               </Button>
@@ -92,14 +91,15 @@ export function ReadinessPanel({ onGo }: { onGo: (tab: 'registrations' | 'hsn' |
       </Card>
       {c.products.length > 0 && (
         <Card className="p-5">
-          <h3 className="text-sm font-bold text-brand-ink">Products still on the provisional rate (first 50)</h3>
-          <p className="mb-3 text-xs text-brand-muted">Set the HSN code in each product&apos;s editor, or add and verify a rule for the code shown.</p>
+          <h3 className="text-sm font-bold text-brand-ink">Products missing a GST slab or HSN/SAC code (first 100)</h3>
+          <p className="mb-3 text-xs text-brand-muted">Without a slab a line uses the provisional 18% rate and is marked provisional. Set both in the product editor.</p>
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-brand-muted">
               <tr>
                 <th className="py-1">Product</th>
                 <th>Category</th>
-                <th>HSN</th>
+                <th>HSN/SAC</th>
+                <th>Slab</th>
                 <th>Missing</th>
               </tr>
             </thead>
@@ -113,7 +113,8 @@ export function ReadinessPanel({ onGo }: { onGo: (tab: 'registrations' | 'hsn' |
                   </td>
                   <td>{p.categoryName}</td>
                   <td className="font-mono">{p.hsnCode ?? '—'}</td>
-                  <td>{p.reason === 'NO_HSN' ? 'HSN code' : 'Verified rule'}</td>
+                  <td>{p.gstRateBps == null ? '—' : `${p.gstRateBps / 100}%`}</td>
+                  <td>{p.reason === 'NO_HSN' ? 'HSN/SAC code' : 'GST slab'}</td>
                 </tr>
               ))}
             </tbody>
@@ -126,7 +127,21 @@ export function ReadinessPanel({ onGo }: { onGo: (tab: 'registrations' | 'hsn' |
 
 // ---------------------------------------------------------------- registrations
 
-const emptyReg: GstRegistrationInput = { gstin: '', legalName: '', tradeName: '', registeredAddress: '', registrationType: 'REGULAR', status: 'ACTIVE' };
+const emptyReg: GstRegistrationInput = { gstin: '', legalName: '', tradeName: '', registeredAddress: '', registrationType: 'REGULAR', status: 'ACTIVE', constitution: '', stateJurisdiction: '', centralJurisdiction: '' };
+
+/** Only the fields the API accepts: it rejects unknown ones, such as id, pan and warehouses. */
+const regForm = (r: GstRegistrationView): GstRegistrationInput & { id: string } => ({
+  id: r.id,
+  gstin: r.gstin,
+  legalName: r.legalName,
+  tradeName: r.tradeName ?? '',
+  registeredAddress: r.registeredAddress,
+  registrationType: r.registrationType,
+  status: r.status,
+  constitution: r.constitution ?? '',
+  stateJurisdiction: r.stateJurisdiction ?? '',
+  centralJurisdiction: r.centralJurisdiction ?? '',
+});
 
 export function RegistrationsPanel() {
   const { token } = useAdminAuth();
@@ -150,8 +165,9 @@ export function RegistrationsPanel() {
   const save = async () => {
     setMsg(null);
     try {
-      if (form.id) await updateGstRegistration(form.id, form, token);
-      else await createGstRegistration(form, token);
+      const { id, ...body } = form;
+      if (id) await updateGstRegistration(id, body, token);
+      else await createGstRegistration(body, token);
       setOpen(false);
       setForm(emptyReg);
       setMsg({ type: 'ok', msg: 'Registration saved.' });
@@ -210,6 +226,18 @@ export function RegistrationsPanel() {
                 <option value="SEZ">SEZ unit (not used to charge GST here)</option>
               </select>
             </label>
+            <label className={labelCls}>
+              Constitution of business
+              <input className={inputCls} placeholder="e.g. Proprietorship" value={form.constitution ?? ''} onChange={(e) => setForm({ ...form, constitution: e.target.value })} />
+            </label>
+            <label className={labelCls}>
+              State jurisdiction
+              <input className={inputCls} placeholder="State | Division | Circle" value={form.stateJurisdiction ?? ''} onChange={(e) => setForm({ ...form, stateJurisdiction: e.target.value })} />
+            </label>
+            <label className={`${labelCls} md:col-span-2`}>
+              Central jurisdiction
+              <input className={inputCls} placeholder="CBIC | Zone | Commissionerate | Division | Range" value={form.centralJurisdiction ?? ''} onChange={(e) => setForm({ ...form, centralJurisdiction: e.target.value })} />
+            </label>
             <label className={`${labelCls} md:col-span-2`}>
               Registered address *
               <textarea rows={2} className="mt-1 block w-full rounded-lg border border-brand-border p-3 text-sm" value={form.registeredAddress} onChange={(e) => setForm({ ...form, registeredAddress: e.target.value })} />
@@ -247,7 +275,10 @@ export function RegistrationsPanel() {
               {regs.map((r) => (
                 <tr key={r.id} className="border-t border-brand-border">
                   <td className="py-2 font-mono">{r.gstin}</td>
-                  <td>{r.tradeName || r.legalName}</td>
+                  <td>
+                    {r.tradeName || r.legalName}
+                    {r.tradeName && <span className="block text-xs text-brand-muted">{r.legalName}{r.constitution ? ` · ${r.constitution}` : ''}</span>}
+                  </td>
                   <td>{r.stateName} ({r.stateCode})</td>
                   <td>{r.registrationType}</td>
                   <td>
@@ -255,7 +286,7 @@ export function RegistrationsPanel() {
                   </td>
                   <td>{r.warehouses.map((w) => w.code).join(', ') || '—'}</td>
                   <td className="text-right">
-                    <Button size="sm" variant="ghost" onClick={() => { setForm({ ...r }); setOpen(true); }}>
+                    <Button size="sm" variant="ghost" onClick={() => { setForm(regForm(r)); setOpen(true); }}>
                       Edit
                     </Button>
                   </td>

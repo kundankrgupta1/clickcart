@@ -10,7 +10,6 @@ import {
   Index,
   Check,
 } from 'typeorm';
-import { HsnCode } from './tax-rule.entity';
 import { Product } from './product.entity';
 import { InventoryLog } from './inventory-log.entity';
 
@@ -58,10 +57,6 @@ export class ProductVariant {
   /** HSN override for this SKU only, with the reason it differs from the product's. */
   @Column({ name: 'hsn_code', type: 'varchar', length: 8, nullable: true })
   hsnCode: string | null;
-
-  @ManyToOne(() => HsnCode, { onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'hsn_code', foreignKeyConstraintName: 'fk_product_variants_hsn' })
-  hsn?: HsnCode | null;
 
   @Column({ name: 'hsn_override_reason', type: 'varchar', length: 300, nullable: true })
   hsnOverrideReason: string | null;
