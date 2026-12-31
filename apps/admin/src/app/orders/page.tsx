@@ -1,9 +1,10 @@
 'use client';
 
+import { ShipmentLogisticsPanel } from '@/components/ShipmentLogisticsPanel';
 import { Button } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/primitives';
 import { useAdminAuth } from '@/context/AuthContext';
-import { fetchAdminOrders, STOREFRONT_URL, updateAdminOrderStatus } from '@/lib/api-client';
+import { fetchAdminOrders, fetchLogistics, STOREFRONT_URL, updateAdminOrderStatus } from '@/lib/api-client';
 import { formatMoney } from '@/lib/currency';
 import { Order, OrderStatus } from '@/lib/types';
 import { Mail, Truck } from 'lucide-react';
@@ -26,6 +27,28 @@ export default function AdminOrdersPage() {
         Record<string, { status: OrderStatus; courierName: string; trackingNumber: string; note: string }>
     >({});
     const [notice, setNotice] = useState<string | null>(null);
+    const [couriers, setCouriers] = useState<string[]>([]);
+
+    useEffect(() => {
+        fetchLogistics(token)
+            .then((v) => setCouriers(v.settings.manualCouriers))
+            .catch(() => setCouriers([]));
+    }, [token]);
+
+    /** After a parcel change, reload so the parcel and the order roll-up show what the API saved. */
+    const reloadAfter = async (r: { type: 'ok' | 'err'; msg: string }) => {
+        if (r.type === 'err') {
+            setNotice(`Could not save: ${r.msg}`);
+            return;
+        }
+        try {
+            const list = await fetchAdminOrders(token);
+            setOrders(list);
+            setNotice(r.msg);
+        } catch (err) {
+            setNotice(`${r.msg} (reload failed: ${err instanceof Error ? err.message : 'request failed'})`);
+        }
+    };
 
     useEffect(() => {
         fetchAdminOrders(token)
@@ -145,21 +168,44 @@ export default function AdminOrdersPage() {
                                                 </div>
                                                 <p className="mt-1 text-brand-muted">
                                                     From <strong className="text-brand-ink">{s.warehouse?.code ?? ''} {s.warehouse?.city}</strong>
-                                                    {s.estimatedDeliveryDate ? ` · ETA ${s.estimatedDeliveryDate}` : ''} · {s.chargeableWeightKg} kg
-                                                    {s.awbNumber ? ` · AWB ${s.awbNumber}` : ''}
+                                                    {' '}· {s.chargeableWeightKg} kg
+                                                    {s.courierName ? ` · ${s.courierName}` : ''}
+                                                    {s.awbNumber ? ` · AWB ${s.awbNumber}` : ' · no AWB yet'}
                                                 </p>
+                                                {s.estimatedDeliveryDate && (
+                                                    <p className="mt-1 text-brand-muted">
+                                                        Estimated: dispatch {s.estimatedDispatchDate ?? '—'}, delivery{' '}
+                                                        {s.estimatedDeliveryStart && s.estimatedDeliveryStart !== s.estimatedDeliveryDate
+                                                            ? `${s.estimatedDeliveryStart} to ${s.estimatedDeliveryDate}`
+                                                            : s.estimatedDeliveryDate}
+                                                        {s.estimateSource ? ` · ${s.estimateSource.replace(/_/g, ' ').toLowerCase()}` : ''}
+                                                        {s.estimateRuleRef ? ` (${s.estimateRuleRef})` : ''}
+                                                    </p>
+                                                )}
                                                 <p className="mt-1 text-brand-muted">
                                                     {order.items
                                                         .filter((i) => i.shipmentId === s.id)
                                                         .map((i) => `${i.sku} × ${i.quantity}`)
                                                         .join(', ')}
                                                 </p>
+                                                <ShipmentLogisticsPanel
+                                                    key={`${s.id}:${s.awbNumber ?? ''}:${s.shipmentStatus}`}
+                                                    shipment={s}
+                                                    couriers={couriers}
+                                                    token={token}
+                                                    onChanged={reloadAfter}
+                                                />
                                             </li>
                                         ))}
                                     </ul>
                                 </div>
                             )}
 
+                            {(order.shipments?.length ?? 0) > 0 && (
+                                <p className="mt-4 text-[11px] text-brand-muted">
+                                    Order status follows its parcels. &quot;Shipped&quot; and later need a courier AWB on every parcel: enter them above first.
+                                </p>
+                            )}
                             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
                                 <div>
                                     <label className="block text-[11px] font-semibold uppercase text-brand-muted">

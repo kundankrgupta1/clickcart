@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto, QuoteDto, UpdateOrderStatusDto, VerifyPaymentDto } from './dto/order.dto';
+import { ManualCourierDto, ManualShipmentStatusDto } from './dto/shipment-admin.dto';
 import { JwtAuthGuard, OptionalJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CentralAdminOnly } from '../../common/decorators/roles.decorator';
 import {
@@ -84,5 +85,19 @@ export class OrdersController {
     @CurrentAdmin() admin: AuthAdminPayload,
   ) {
     return this.ordersService.updateStatus(id, dto, admin.sub);
+  }
+
+  @Put('admin/shipments/:id/courier')
+  @CentralAdminOnly()
+  @ApiOperation({ summary: "Admin (manual logistics): enter the courier and the AWB from the courier's receipt" })
+  setCourier(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ManualCourierDto, @CurrentAdmin() admin: AuthAdminPayload) {
+    return this.ordersService.adminSetCourier(id, dto, { adminId: admin.sub, name: admin.name ?? null });
+  }
+
+  @Post('admin/shipments/:id/status')
+  @CentralAdminOnly()
+  @ApiOperation({ summary: "Admin (manual logistics): record a status from the courier's tracking (forward only)" })
+  shipmentStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ManualShipmentStatusDto, @CurrentAdmin() admin: AuthAdminPayload) {
+    return this.ordersService.adminShipmentStatus(id, dto, { adminId: admin.sub, name: admin.name ?? null });
   }
 }

@@ -145,3 +145,18 @@ These are defaults chosen for Phase 4. The owner can change them.
 - BR-TRF-002: only the source warehouse dispatches and only the destination receives. Head office requests, approves, cancels and closes. The requester may also approve (no separation of duties yet).
 - BR-TRF-003: GST treatment is fixed at dispatch from the warehouses' registrations: same GSTIN, different GSTINs, or not determined (a warehouse has none). Between different GSTINs the document must be a tax invoice. When not determined, dispatch needs an explicit confirmation, and the confirming person's name is stored. The system records the document and e-way bill numbers issued elsewhere; it does not create invoices, challans or e-way bills, value the goods for tax, or calculate tax on transfers. This needs a tax professional's review (brief §24).
 - BR-TRF-004: damaged units on receipt go to the destination's damaged stock; shortages are written off from in transit when the transfer is closed. Either marks the transfer as having a discrepancy.
+
+## Logistics (FR-LOG-001) and delivery estimates (FR-DEL-001)
+
+- **BR-LOG-001** Manual mode is the default. It never books a shipment and never makes up an AWB.
+- **BR-LOG-002** An AWB is typed in by an admin or WMS user from the courier receipt (4–60 letters, digits or hyphens), or would come from a real provider booking. The source, the person and the time are recorded.
+- **BR-LOG-003** An AWB is unique across parcels (409 if reused).
+- **BR-LOG-004** A parcel cannot reach PICKED_UP or later, and an order cannot reach SHIPPED or later, while an active parcel has no AWB.
+- **BR-LOG-005** Status updates only move forward; a repeat or backward update is not applied. RTO is allowed from any courier stage.
+- **BR-LOG-006** A provider can be enabled only after a successful connection test. Credentials are encrypted at rest and only masked values are returned.
+- **BR-LOG-007** If the default provider fails and fallback is allowed, the fallback answers and the estimate is labelled FALLBACK. Fallback answers are not cached.
+- **BR-DEL-001** Dispatch date: the first warehouse working day after the cut-off, plus preparation days. Preparation is the larger of the warehouse's and the product's, never both added.
+- **BR-DEL-002** Pickup: the first pickup day on or after dispatch that is also a warehouse working day and not a warehouse holiday.
+- **BR-DEL-003** Delivery window: pickup + minimum transit, to pickup + maximum transit + buffer, counted in courier delivery days.
+- **BR-DEL-004** Times are in the warehouse time zone (IST). Dates are shown and stored as estimates, never as commitments.
+- **BR-DEL-005** If no date can be found within 90 days, the item is reported as NO_DELIVERY_DATE and cannot be ordered.

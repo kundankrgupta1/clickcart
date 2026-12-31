@@ -45,6 +45,7 @@ const NAV_ITEMS: Array<{ href: string; label: string; icon: typeof KeyRound; sup
     { href: '/stock-transfers', label: 'Stock transfers', icon: ArrowLeftRight },
     { href: '/warehouse-stock', label: 'Warehouse Stock', icon: Boxes },
     { href: '/orders', label: 'Orders & Delivery', icon: Truck },
+    { href: '/logistics', label: 'Logistics & Couriers', icon: Truck },
     { href: '/reports', label: 'Sales Reports (CSV/PDF)', icon: FileSpreadsheet },
     { href: '/business-settings', label: 'Business Settings', icon: Store },
     { href: '/admins', label: 'Admin Accounts', icon: KeyRound, superAdminOnly: true },

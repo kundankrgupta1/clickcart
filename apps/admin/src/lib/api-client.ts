@@ -1105,3 +1105,62 @@ export const validateProductImport = (body: ImportRequest, token?: string | null
   apiFetch<ImportPlanView>('/api/v1/admin/products/import/validate', { method: 'POST', body: JSON.stringify(body) }, token);
 export const commitProductImport = (body: ImportRequest, token?: string | null) =>
   apiFetch<ImportPlanView>('/api/v1/admin/products/import/commit', { method: 'POST', body: JSON.stringify(body) }, token);
+
+// ---------------------------------------------------------------- logistics (FR-LOG-001, FR-DEL-001)
+
+export type ShippingZoneKey = 'LOCAL' | 'REGIONAL' | 'ZONAL' | 'NATIONAL' | 'SPECIAL';
+export interface ZoneRateRule {
+  serviceable: boolean;
+  transitDaysMin: number;
+  transitDaysMax: number;
+  firstSlabCents: number;
+  additionalSlabCents: number;
+  codAvailable: boolean;
+}
+export interface LogisticsSettingsView {
+  defaultProvider: string;
+  fallbackProvider: string | null;
+  allowFallback: boolean;
+  deliveryBufferDays: number;
+  pickupDays: number[];
+  courierDeliveryDays: number[];
+  rateCard: Record<ShippingZoneKey, ZoneRateRule>;
+  unserviceablePincodes: string[];
+  manualCouriers: string[];
+  version: number;
+  updatedAt: string;
+}
+export interface LogisticsProviderView {
+  code: string;
+  displayName: string;
+  mode: 'MANUAL' | 'API';
+  capabilities: string[];
+  credentialFields: Array<{ key: string; label: string; secret: boolean; required: boolean }>;
+  isEnabled: boolean;
+  credentialsSaved: boolean;
+  credentialsMasked: Record<string, string>;
+  pickupLocations: Record<string, string>;
+  lastTestedAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMessage: string | null;
+}
+export interface LogisticsView {
+  settings: LogisticsSettingsView;
+  credentialsKeyConfigured: boolean;
+  providers: LogisticsProviderView[];
+}
+
+export const fetchLogistics = (token?: string | null) => apiFetch<LogisticsView>('/api/v1/admin/logistics', {}, token);
+export const updateLogisticsSettings = (body: Partial<Omit<LogisticsSettingsView, 'version' | 'updatedAt'>>, token?: string | null) =>
+  apiFetch<LogisticsView>('/api/v1/admin/logistics/settings', { method: 'PUT', body: JSON.stringify(body) }, token);
+export const testLogisticsProvider = (code: string, token?: string | null) =>
+  apiFetch<{ ok: boolean; message: string }>(`/api/v1/admin/logistics/providers/${code}/test`, { method: 'POST' }, token);
+
+/** Manual mode: the courier and AWB from the courier's receipt. */
+export const setShipmentCourier = (shipmentId: string, body: { courierName: string; awbNumber: string; trackingUrl?: string }, token?: string | null) =>
+  apiFetch<unknown>(`/api/v1/admin/shipments/${shipmentId}/courier`, { method: 'PUT', body: JSON.stringify(body) }, token);
+export const setShipmentStatus = (
+  shipmentId: string,
+  body: { status: 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'RTO'; note?: string; location?: string },
+  token?: string | null,
+) => apiFetch<{ shipmentStatus: string; orderStatus: string }>(`/api/v1/admin/shipments/${shipmentId}/status`, { method: 'POST', body: JSON.stringify(body) }, token);

@@ -14,7 +14,7 @@ import { Order, OrderStatus, PublicOrderTracking } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
 import { Badge, Card, Skeleton } from '@/components/ui/primitives';
 import { formatMoney } from '@/lib/currency';
-import { formatDeliveryDate } from '@/components/delivery/deliveryFormat';
+import { formatDeliveryDate, formatDeliveryWindow } from '@/components/delivery/deliveryFormat';
 
 // Fixed locale + time zone so the server render and the browser produce identical text
 // (locale-default formatting differs between Node and the browser → hydration error).
@@ -50,7 +50,7 @@ const TIMELINE_STEPS: Array<{
 }> = [
   { status: 'ORDER_PLACED', label: 'Order Placed', description: 'Payment & inventory verified' },
   { status: 'PACKED', label: 'Packed', description: 'Quality checked & sealed' },
-  { status: 'SHIPPED', label: 'Shipped', description: 'Dispatched with global courier' },
+  { status: 'SHIPPED', label: 'Shipped', description: 'Handed to the courier' },
   { status: 'OUT_FOR_DELIVERY', label: 'Out for Delivery', description: 'With local delivery partner' },
   { status: 'DELIVERED', label: 'Delivered', description: 'Signed and received' },
 ];
@@ -157,7 +157,12 @@ export function OrderTrackingClient({
                   </div>
                   {s.estimatedDeliveryDate && s.shipmentStatus !== 'DELIVERED' && s.shipmentStatus !== 'CANCELLED' && (
                     <p className="mt-1 text-xs text-brand-muted">
-                      Expected by <strong className="text-brand-ink">{formatDeliveryDate(s.estimatedDeliveryDate)}</strong>
+                      Estimated delivery{' '}
+                      <strong className="text-brand-ink">
+                        {formatDeliveryWindow(s.estimatedDeliveryStart ?? s.estimatedDeliveryDate, s.estimatedDeliveryDate)}
+                      </strong>
+                      {s.estimatedDispatchDate && !s.awbNumber && <> · ships by {formatDeliveryDate(s.estimatedDispatchDate)}</>}
+                      <span className="block text-[11px]">Estimated at checkout, not a guaranteed date.</span>
                     </p>
                   )}
                   <ul className="mt-2 space-y-0.5 text-xs text-brand-muted">

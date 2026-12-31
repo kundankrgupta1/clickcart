@@ -8,7 +8,7 @@ import { usePincode } from '@/context/PincodeContext';
 import { useCurrency } from '@/context/CurrencyContext';
 import { Badge, Skeleton } from '@/components/ui/primitives';
 import { PincodeForm } from './PincodeForm';
-import { formatDeliveryWindow } from './deliveryFormat';
+import { formatDeliveryDate, formatDeliveryWindow } from './deliveryFormat';
 
 /**
  * Product-page delivery availability for the shopper's saved PIN code:
@@ -102,10 +102,16 @@ export function DeliveryWidget({
             <div className={`space-y-2 ${loading ? 'opacity-60' : ''}`}>
               <p className="text-sm text-brand-ink">
                 <span className="font-bold">
-                  Delivery by{' '}
+                  Estimated delivery{' '}
                   {formatDeliveryWindow(result.estimatedDelivery.earliestDate, result.estimatedDelivery.latestDate)}
                 </span>
                 <span className="text-brand-muted"> ({result.estimatedDelivery.label})</span>
+              </p>
+              <p className="text-xs text-brand-muted">
+                {result.estimatedDelivery.dispatchDate
+                  ? `Ships by ${formatDeliveryDate(result.estimatedDelivery.dispatchDate)} if ordered now. `
+                  : ''}
+                An estimate from the warehouse working days and courier transit, not a guaranteed date.
               </p>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge variant={result.codAvailable ? 'trust' : 'neutral'}>

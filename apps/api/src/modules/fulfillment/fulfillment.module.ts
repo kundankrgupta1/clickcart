@@ -9,8 +9,8 @@ import {
 import { ServiceabilityCacheService } from './cache/serviceability-cache.service';
 import { DeliveryController } from './delivery.controller';
 import { DeliveryService } from './delivery.service';
-import { LOGISTICS_PROVIDER } from './fulfillment.constants';
-import { ZoneRateCardProvider } from './logistics/zone-rate-card.provider';
+import { LogisticsController } from './logistics/logistics.controller';
+import { LogisticsSettingsService } from './logistics/logistics-settings.service';
 import { ServiceabilityService } from './serviceability.service';
 import { ShipmentLifecycleService } from './shipment-lifecycle.service';
 import { ShipmentPlannerService } from './shipment-planner.service';
@@ -27,10 +27,10 @@ import { WarehousesService } from './warehouses.service';
   imports: [
     TypeOrmModule.forFeature([Warehouse, WarehouseInventory, PincodeServiceabilityCache, OrderShipment]),
   ],
-  controllers: [DeliveryController, WarehousesController],
+  controllers: [DeliveryController, WarehousesController, LogisticsController],
   providers: [
-    // Swap for a real courier adapter (e.g. ShiprocketProvider) once an account exists.
-    { provide: LOGISTICS_PROVIDER, useClass: ZoneRateCardProvider },
+    // FR-LOG-001: settings and the provider registry (MANUAL only until a courier API is built and tested).
+    LogisticsSettingsService,
     ServiceabilityCacheService,
     ServiceabilityService,
     WarehouseSelectorService,
@@ -41,6 +41,7 @@ import { WarehousesService } from './warehouses.service';
     DeliveryService,
   ],
   exports: [
+    LogisticsSettingsService,
     ShipmentPlannerService,
     WarehouseStockService,
     ShipmentLifecycleService,

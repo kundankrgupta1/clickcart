@@ -119,7 +119,7 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - No separation of duties on approval. No stock-take (full count) workflow beyond per-SKU cycle counts.
 - The dev API (`npm run start:dev`) stopped responding after the Phase 4 files were added and did not rebuild; it needs a restart. Live endpoints and screens are therefore not checked yet.
 
-## Owner GST model and bulk import (2026-12-31, not committed)
+## Owner GST model and bulk import (2026-12-31, commit 27105a5)
 
 - GST: per-product HSN/SAC (text) and GST slab (0, 5, 12, 18, 28%), worked backwards after discounts. Category and price-band rules are no longer used. The GST & Tax page shows Readiness and Registrations only; the HSN and Rules tabs are hidden and their data kept.
 - Registration 10KAKPK7555Q1ZX completed from the certificate. New warehouse GOP-01 (Gopalganj) is linked to it.
@@ -133,3 +133,25 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - The slabs follow the owner's list and were not checked against the current notifications (see BR-TAX-014).
 - PDF import reads the text layer only. Scanned invoices need OCR, which is not built. Supplier invoice prices are usually cost before GST, and the page says so.
 - Imported products have no photos and default shipping sizes (500 g, 20 × 15 × 5 cm).
+
+## Phase 5: logistics and delivery estimates (2026-12-31, not committed)
+
+- Courier interface (`fulfillment/logistics/logistics-provider.interface.ts`): serviceability, rates, estimate, create, cancel and track a shipment, test connection, and a list of what each provider can do.
+- Manual mode is the only provider (`MANUAL`). It answers serviceability, rates and estimates from the admin rate card. It never books a shipment or makes up an AWB: create returns "manual action required".
+- Admin **Logistics & Couriers** page: default and fallback provider, pickup days, courier delivery days, buffer days, rate card per zone, unserviceable PIN prefixes, courier list. Each save raises the rules version, and cached answers from an older version are not reused.
+- Admin **Orders**: each parcel has a courier panel. Pick the courier, type the AWB from the courier receipt, add a tracking link, then record picked up, in transit, out for delivery, delivered or RTO. The order status follows the parcels.
+- A parcel cannot be shown as with the courier (order SHIPPED or later, or parcel PICKED_UP or later) without a real AWB. This applies to admin, WMS dispatch and the webhook. Every AWB records who typed it and when (`awb_source = MANUAL_ENTRY`).
+- Delivery estimates (`fulfillment/delivery-estimator.ts`) use the warehouse calendar: order time in IST, cut-off, working days, warehouse holidays, the larger of warehouse and product preparation, pickup days, courier transit on courier days, and the buffer. Each parcel stores dispatch date, delivery window, source, provider, rule reference and when it was worked out.
+- Storefront: product page, cart, checkout and order tracking (which is also the order confirmation page) say "Estimated" and show the dispatch date and the delivery window.
+- Provider accounts: credentials are encrypted (AES-256-GCM) with `LOGISTICS_CREDENTIALS_KEY` and only a masked value is ever returned. Storefront and WMS never see them.
+
+### Known limits
+
+- No courier API is built. Booking, labels, pickup requests and tracking come from the courier's own portal and are typed in.
+- `LOGISTICS_CREDENTIALS_KEY` is not set, so no provider credentials can be saved yet. There is no API provider to save them for anyway.
+- Only warehouse holidays are counted. National and courier holidays are not, unless they are added as warehouse holidays.
+- Transit days come from the admin rate card (zone by PIN prefix), not from the courier.
+- GOP-01 has no stock, so no order is routed from it until stock is moved in.
+- The webhook is the existing shared-secret one, with forward-only events. No new retry queue.
+- Admin order status "Shipped" now needs an AWB on every parcel.
+- The Logistics page and the courier panel compile and load, but were not used in a browser.

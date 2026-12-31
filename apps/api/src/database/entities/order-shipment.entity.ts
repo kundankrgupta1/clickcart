@@ -1,4 +1,5 @@
 import {
+  Check,
   Entity,
   PrimaryGeneratedColumn,
   Column,
@@ -30,6 +31,8 @@ export interface ShipmentTrackingEvent {
  * Order lines point at their shipment through `order_items.shipment_id`.
  */
 @Entity('order_shipments')
+@Check('chk_order_shipments_awb_source', "\"awb_source\" IS NULL OR \"awb_source\" IN ('MANUAL_ENTRY', 'PROVIDER')")
+@Check('chk_order_shipments_estimate_source', "\"estimate_source\" IS NULL OR \"estimate_source\" IN ('INTERNAL_RULES', 'PROVIDER', 'FALLBACK')")
 export class OrderShipment {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -85,6 +88,47 @@ export class OrderShipment {
   /** Human readable promise shown to the customer, e.g. "3-5 days". */
   @Column({ name: 'estimated_delivery_label', type: 'varchar', length: 40, nullable: true })
   estimatedDeliveryLabel: string | null;
+
+  // ---- FR-DEL-001: how the estimate was made (an estimate, never a commitment) ----
+
+  @Column({ name: 'estimated_dispatch_date', type: 'date', nullable: true })
+  estimatedDispatchDate: string | null;
+
+  /** Start of the window; estimated_delivery_date is its end. */
+  @Column({ name: 'estimated_delivery_start', type: 'date', nullable: true })
+  estimatedDeliveryStart: string | null;
+
+  @Column({ name: 'estimate_source', type: 'varchar', length: 20, nullable: true })
+  estimateSource: 'INTERNAL_RULES' | 'PROVIDER' | 'FALLBACK' | null;
+
+  @Column({ name: 'estimate_provider', type: 'varchar', length: 40, nullable: true })
+  estimateProvider: string | null;
+
+  @Column({ name: 'estimate_calculated_at', type: 'timestamptz', nullable: true })
+  estimateCalculatedAt: Date | null;
+
+  /** The rule or quote used, e.g. rate-card:v1:REGIONAL. */
+  @Column({ name: 'estimate_rule_ref', type: 'varchar', length: 80, nullable: true })
+  estimateRuleRef: string | null;
+
+  // ---- FR-LOG-001: who booked the courier ----
+
+  /** MANUAL: booked by staff with the courier, AWB typed in. API: booked through a provider. */
+  @Column({ name: 'logistics_mode', type: 'varchar', length: 20, default: 'MANUAL' })
+  logisticsMode: 'MANUAL' | 'API';
+
+  @Column({ name: 'logistics_provider', type: 'varchar', length: 40, nullable: true })
+  logisticsProvider: string | null;
+
+  /** MANUAL_ENTRY: typed in from the courier's receipt. PROVIDER: returned by the courier's API. */
+  @Column({ name: 'awb_source', type: 'varchar', length: 20, nullable: true })
+  awbSource: 'MANUAL_ENTRY' | 'PROVIDER' | null;
+
+  @Column({ name: 'awb_entered_by_admin_id', type: 'uuid', nullable: true })
+  awbEnteredByAdminId: string | null;
+
+  @Column({ name: 'awb_entered_at', type: 'timestamptz', nullable: true })
+  awbEnteredAt: Date | null;
 
   @Column({ name: 'shipping_cents', type: 'int', default: 0 })
   shippingCents: number;

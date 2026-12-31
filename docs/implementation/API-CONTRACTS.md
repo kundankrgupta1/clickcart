@@ -164,3 +164,17 @@ Create and update accept `constitution`, `stateJurisdiction` and `centralJurisdi
 - `POST /admin/products/import/validate`, body `{ rows: ImportRow[1..2000], warehouseId?, publishComplete? = true }`. Every cell is text. Saves nothing. Returns `rows[]` (`status` OK or ERROR, `errors[]`, `warnings[]`), `products[]` (`status` ACTIVE or DRAFT, `draftReasons[]`) and `summary`.
 - `POST /admin/products/import/commit`: the same body. Checks again, then creates each product in its own transaction. Rows with errors are skipped, and a product whose save fails is reported on its rows. Returns the validate fields plus `created[]` (`productId`, `status`, `skus`, `units`). Re-sending the same rows creates nothing, because the SKUs already exist.
 - These routes alone accept JSON bodies up to 5 MB; others keep 100 KB.
+
+## Logistics (Phase 5, 2026-12-31)
+
+All admin routes are central admin only and answer 401 without a token.
+
+- `GET /api/v1/admin/logistics`: settings and providers. Providers carry code, mode, capabilities, enabled, masked credentials and last test. Secrets are never returned.
+- `PUT /api/v1/admin/logistics/settings`: defaultProvider, fallbackProvider, allowFallback, deliveryBufferDays, pickupDays, courierDeliveryDays (0 = Sunday), rateCard, unserviceablePincodes, manualCouriers. 400 for an unknown or disabled provider. Raises the version.
+- `PUT /api/v1/admin/logistics/providers/:code`: credentials for an API provider. 400 for MANUAL or without `LOGISTICS_CREDENTIALS_KEY`.
+- `POST /api/v1/admin/logistics/providers/:code/test`: `{ ok, message }`.
+- `PUT /api/v1/admin/shipments/:id/courier`: `{ courierName, awbNumber, trackingUrl? }`. AWB is 4–60 letters, digits or hyphens; the link must be https. 409 if the AWB is used by another parcel.
+- `POST /api/v1/admin/shipments/:id/status`: `{ status: PICKED_UP | IN_TRANSIT | OUT_FOR_DELIVERY | DELIVERED | RTO, note?, location?, eventTime? }`. 400 without an AWB; 409 if nothing changed. Returns the parcel and order status.
+- **Changed:** `PUT /admin/orders/:id/status` to SHIPPED or later gives 400 while an active parcel has no AWB.
+- **Changed:** delivery estimates (delivery check, cart estimate) add dispatchDate, source, provider, ruleRef, calculatedAt and isEstimate. A new unavailable reason is NO_DELIVERY_DATE.
+- **Changed:** customer order parcels add estimatedDeliveryStart, estimatedDispatchDate and deliveryDateIsEstimate (always true).

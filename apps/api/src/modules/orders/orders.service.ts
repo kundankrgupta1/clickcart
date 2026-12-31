@@ -35,6 +35,7 @@ import {
   ShipmentLifecycleService,
 } from '../fulfillment/shipment-lifecycle.service';
 import { LogisticsWebhookDto } from '../fulfillment/dto/fulfillment.dto';
+import { ManualCourierDto, ManualShipmentStatusDto } from './dto/shipment-admin.dto';
 import { isValidIndianPincode } from '../fulfillment/utils/pincode.util';
 import { OrderNotificationService } from './order-notification.service';
 import { checkAdminTransition } from './order-transitions';
@@ -289,6 +290,14 @@ export class OrdersService {
             courierName: s.courierName,
             estimatedDeliveryDate: s.estimate?.latestDate ?? null,
             estimatedDeliveryLabel: s.estimate?.label ?? null,
+            // FR-DEL-001: what the estimate was based on (an estimate, not a commitment).
+            estimatedDispatchDate: s.estimate?.dispatchDate ?? null,
+            estimatedDeliveryStart: s.estimate?.earliestDate ?? null,
+            estimateSource: s.estimate?.source ?? null,
+            estimateProvider: s.estimate?.provider ?? null,
+            estimateCalculatedAt: s.estimate ? new Date(s.estimate.calculatedAt) : null,
+            estimateRuleRef: s.estimate?.ruleRef ?? null,
+            logisticsMode: 'MANUAL',
             shippingCents: plan.freeShippingApplied || quote.totals.shippingPayableCents === 0 ? 0 : s.rateCents,
             chargeableWeightKg: s.chargeableWeightKg.toFixed(3),
             trackingEvents: [
@@ -500,8 +509,12 @@ export class OrdersService {
         courierName: sh.courierName,
         awbNumber: sh.awbNumber,
         trackingUrl: sh.trackingUrl,
+        estimatedDeliveryStart: sh.estimatedDeliveryStart,
         estimatedDeliveryDate: sh.estimatedDeliveryDate,
         estimatedDeliveryLabel: sh.estimatedDeliveryLabel,
+        estimatedDispatchDate: sh.estimatedDispatchDate,
+        /** The dates are an estimate made at checkout, not a delivery commitment. */
+        deliveryDateIsEstimate: true,
         dispatchedAt: sh.dispatchedAt,
         trackingEvents: sh.trackingEvents,
         warehouse: sh.warehouse ? { city: sh.warehouse.city, state: sh.warehouse.state } : null,
@@ -622,6 +635,47 @@ export class OrdersService {
     return {
       received: true,
       applied: result.changed,
+      shipmentNumber: result.shipment.shipmentNumber,
+      shipmentStatus: result.shipment.shipmentStatus,
+      orderNumber: result.order.orderNumber,
+      orderStatus: result.order.status,
+    };
+  }
+
+  /**
+   * FR-LOG-001 manual mode: an admin enters the courier and AWB from the courier's receipt.
+   * The customer sees the courier and AWB once the parcel is dispatched.
+   */
+  async adminSetCourier(shipmentId: string, dto: ManualCourierDto, admin: { adminId: string; name: string | null }) {
+    const { shipment } = await this.dataSource.transaction((m) =>
+      this.shipmentLifecycle.setManualCourier(m, shipmentId, dto, admin),
+    );
+    if (shipment.items?.length) delete (shipment as Partial<OrderShipment>).items;
+    return shipment;
+  }
+
+  /**
+   * FR-LOG-001 manual mode: an admin records a status read from the courier's own tracking.
+   * Works like a courier event (stock, order roll-up, customer timeline and email), but is marked
+   * as entered by an admin. Statuses that mean the courier has the parcel need its AWB first.
+   */
+  async adminShipmentStatus(shipmentId: string, dto: ManualShipmentStatusDto, admin: { adminId: string; name: string | null }) {
+    const existing = await this.dataSource.getRepository(OrderShipment).findOne({ where: { id: shipmentId }, select: ['id', 'shipmentNumber'] });
+    if (!existing) throw new NotFoundException('Shipment not found');
+    const result = await this.dataSource.transaction(async (manager) => {
+      const { shipment, changed } = await this.shipmentLifecycle.applyCarrierEvent(
+        manager,
+        { shipmentNumber: existing.shipmentNumber, status: dto.status, note: dto.note, location: dto.location, eventTime: dto.eventTime },
+        'ADMIN',
+        admin,
+      );
+      if (!changed) {
+        throw new ConflictException(`${shipment.shipmentNumber} is ${shipment.shipmentStatus.replace(/_/g, ' ').toLowerCase()}: a status can only move forward`);
+      }
+      return { shipment, changed, ...(await this.rollUpOrderFromShipments(manager, shipment)) };
+    });
+    await this.recordShipmentProgress(result, dto.note, dto.location);
+    return {
       shipmentNumber: result.shipment.shipmentNumber,
       shipmentStatus: result.shipment.shipmentStatus,
       orderNumber: result.order.orderNumber,

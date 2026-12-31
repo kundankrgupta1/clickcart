@@ -321,6 +321,11 @@ export class WmsFulfilmentService {
         courierName: dto.courierName,
         awbNumber: dto.awbNumber,
         trackingUrl: dto.trackingUrl ?? null,
+        // FR-LOG-001: typed in from the courier's receipt (manual mode); never generated.
+        awbSource: 'MANUAL_ENTRY',
+        awbEnteredByAdminId: ctx.adminId,
+        awbEnteredAt: new Date(),
+        logisticsMode: 'MANUAL',
         dispatchedByAdminId: ctx.adminId,
         dispatchedAt: new Date(),
       },

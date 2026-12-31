@@ -80,3 +80,13 @@ Migration `1798709530698-ProductGstSlab` (additive, with a controlled backfill):
 Data change, not a migration (backup `clickcart-2026-12-31T-before-gop01`): registration 10KAKPK7555Q1ZX completed from the certificate; warehouse GOP-01 (Gopalganj Main Warehouse, 841427, state code 10, all categories, priority 40) created and linked to it.
 
 Bulk import writes nothing new to the schema. Stock arrives as RESTOCK ledger rows with `reference_type = 'product_import'`.
+
+### Phase 5: logistics (2026-12-31)
+
+Migration `1798713058185-LogisticsPhase5`, applied, additive only:
+
+- `logistics_settings` (one row): default and fallback provider, pickup and courier days, buffer (0–30), rate card (jsonb), unserviceable PIN prefixes, courier list, version. Seeded with the previous built-in rate card.
+- `logistics_provider_accounts`: provider code (unique), enabled, encrypted credentials, masked credentials, pickup locations, last test result.
+- `order_shipments`: estimated_dispatch_date, estimated_delivery_start, estimate_source (check INTERNAL_RULES / PROVIDER / FALLBACK), estimate_provider, estimate_calculated_at, estimate_rule_ref, logistics_mode (default MANUAL), logistics_provider, awb_source (check MANUAL_ENTRY / PROVIDER), awb_entered_by_admin_id, awb_entered_at.
+- `pincode_serviceability_cache.rule_ref`.
+- Backfill: the one existing parcel with an AWB (ORD-20261217-KDVZ2-S1) is marked MANUAL_ENTRY.

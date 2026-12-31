@@ -13,5 +13,3 @@ export const SERVICEABILITY_TTL_SECONDS = 24 * 60 * 60;
  */
 export const FREE_SHIPPING_THRESHOLD_CENTS = 149900;
 
-/** Injection token for the active LogisticsProvider implementation. */
-export const LOGISTICS_PROVIDER = Symbol('LOGISTICS_PROVIDER');

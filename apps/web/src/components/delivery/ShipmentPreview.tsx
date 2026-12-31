@@ -5,7 +5,7 @@ import { AlertTriangle, Banknote, Package } from 'lucide-react';
 import { CartDeliveryEstimate } from '@/lib/types';
 import { useCurrency } from '@/context/CurrencyContext';
 import { Badge, Skeleton } from '@/components/ui/primitives';
-import { formatDeliveryWindow } from './deliveryFormat';
+import { formatDeliveryDate, formatDeliveryWindow } from './deliveryFormat';
 
 /**
  * Per-warehouse package breakdown for the bag. Shown in cart and checkout;
@@ -53,7 +53,9 @@ export function ShipmentPreview({
                   ? ` — only ${u.availableQty} available for ${estimate.deliveryPincode}`
                   : u.reason === 'NOT_SERVICEABLE'
                     ? ` — can't ship to ${estimate.deliveryPincode}`
-                    : ' — no longer available'}
+                    : u.reason === 'NO_DELIVERY_DATE'
+                      ? ' — no delivery date can be worked out right now'
+                      : ' — no longer available'}
               </li>
             ))}
           </ul>
@@ -77,10 +79,15 @@ export function ShipmentPreview({
               </p>
               {s.estimatedDelivery && (
                 <span className="text-xs font-semibold text-emerald-700">
-                  Arrives {formatDeliveryWindow(s.estimatedDelivery.earliestDate, s.estimatedDelivery.latestDate)}
+                  Estimated arrival {formatDeliveryWindow(s.estimatedDelivery.earliestDate, s.estimatedDelivery.latestDate)}
                 </span>
               )}
             </div>
+            {s.estimatedDelivery?.dispatchDate && (
+              <p className="mt-0.5 text-[11px] text-brand-muted">
+                Ships by {formatDeliveryDate(s.estimatedDelivery.dispatchDate)} · estimate, not a guaranteed date
+              </p>
+            )}
             <ul className="mt-1.5 space-y-0.5 text-xs text-brand-muted">
               {s.items.map((it) => (
                 <li key={it.variantId}>

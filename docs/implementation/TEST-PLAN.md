@@ -132,3 +132,23 @@ All run on this machine; none needs a browser.
 - Browser parsers in Node (real SheetJS 0.20.3 and pdf.js 4.10.38): 13/13. Covers an invoice PDF with headings and an Amount column, a price list without headings, a text-free PDF (refused), a sheet with the header on row 2 and a blank row, a sheet starting at row 3, and a CSV with a quoted comma.
 - Dev servers: `/products/import` compiles (HTTP 200); the live API answers 401 on the import routes, so they are registered.
 - **Not run:** the import page, editor and GST & Tax tabs in a browser; validate and commit over HTTP with an admin token; a real supplier invoice.
+
+## Phase 5 checks (2026-12-31)
+
+- Jest, whole API, one worker at a time: 16 suites, 169 tests, all pass. New: delivery-estimator spec (9: cut-off, holiday, larger preparation, pickup days, Sunday skip, buffer, same day, no date). The fulfilment spec has 40 tests, covering manual mode, fallback, settings checks and credential encryption.
+- Phase 5 integration (real database, one transaction rolled back): 20/20. Patna 800001 is served from GOP-01 and gets an INTERNAL_RULES / MANUAL estimate with rate card v1 and dates that match the GOP-01 calendar. Also covered:
+  - a holiday moves dispatch later;
+  - a settings change raises the version and the old cache entry is not reused;
+  - the buffer moves only the end of the window;
+  - an unserviceable PIN is refused;
+  - an unknown provider is refused (400);
+  - saving a MANUAL account is refused;
+  - an in-transit update without an AWB gives 400, and so does order SHIPPED without one;
+  - a duplicate AWB gives 409;
+  - a manual AWB records who typed it and when, and writes a timeline note;
+  - a repeat status update is not applied;
+  - the order rolls up to SHIPPED.
+- Re-run after Phase 5: Phase 3 pricing integration (all pass), Phase 4 integration (30/30), import integration (13/13).
+- Type checks: API, admin, web and WMS are all clean.
+- Dev servers: `/logistics` and `/orders` (admin) and `/cart` (web) return HTTP 200. `/api/v1/admin/logistics` returns 401 without a token.
+- **Not run:** the Logistics page and the courier panel in a browser; an order placed end to end through checkout from GOP-01 (it has no stock).

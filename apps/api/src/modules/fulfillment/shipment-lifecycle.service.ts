@@ -40,6 +40,9 @@ const ORDER_TO_SHIPMENT: Partial<Record<OrderStatus, ShipmentStatus>> = {
   [OrderStatus.DELIVERED]: ShipmentStatus.DELIVERED,
 };
 
+/** True for statuses that mean the courier has the parcel (or had it). */
+export const isWithCourier = (s: ShipmentStatus) => SHIPMENT_STAGE[s] >= SHIPMENT_STAGE[ShipmentStatus.PICKED_UP] && s !== ShipmentStatus.CANCELLED;
+
 const isTerminal = (s: ShipmentStatus) =>
   s === ShipmentStatus.DELIVERED || s === ShipmentStatus.RTO || s === ShipmentStatus.CANCELLED;
 
@@ -75,6 +78,20 @@ export class ShipmentLifecycleService {
     const shipments = await this.lockShipments(manager, { orderId });
     const ctx = { reason: `Order ${opts.orderNumber} (admin)`, actorAdminId: opts.actorAdminId };
 
+    // FR-LOG-001: a parcel is shown as with a courier only with a real AWB from that courier.
+    const target0 = ORDER_TO_SHIPMENT[status];
+    if (target0 && isWithCourier(target0)) {
+      const missing = shipments.filter(
+        (s) => !isTerminal(s.shipmentStatus) && !s.awbNumber && !(shipments.length === 1 && opts.trackingNumber?.trim()),
+      );
+      if (missing.length) {
+        throw new BadRequestException(
+          `Enter the courier and AWB for ${missing.map((s) => s.shipmentNumber).join(', ')} first. ` +
+            'No courier is connected, so the AWB must come from the courier you booked with.',
+        );
+      }
+    }
+
     for (const s of shipments) {
       if (status === OrderStatus.CANCELLED) {
         if (s.inventoryState === ShipmentInventoryState.RESERVED && !isTerminal(s.shipmentStatus)) {
@@ -92,7 +109,12 @@ export class ShipmentLifecycleService {
     if (shipments.length === 1 && (opts.courierName || opts.trackingNumber)) {
       const s = shipments[0];
       s.courierName = opts.courierName || s.courierName;
-      s.awbNumber = opts.trackingNumber || s.awbNumber;
+      if (opts.trackingNumber && opts.trackingNumber !== s.awbNumber) {
+        s.awbNumber = opts.trackingNumber;
+        s.awbSource = 'MANUAL_ENTRY';
+        s.awbEnteredByAdminId = opts.actorAdminId ?? null;
+        s.awbEnteredAt = new Date();
+      }
       await this.saveColumns(manager, s);
     }
     return shipments;
@@ -138,6 +160,8 @@ export class ShipmentLifecycleService {
   async applyCarrierEvent(
     manager: EntityManager,
     event: CarrierEvent,
+    source: 'WEBHOOK' | 'ADMIN' = 'WEBHOOK',
+    actor: { adminId?: string | null; name?: string | null } = {},
   ): Promise<{ shipment: OrderShipment; changed: boolean }> {
     // Never query with an undefined key: TypeORM would drop it and match every shipment.
     if (!event.shipmentNumber && !event.awbNumber) {
@@ -153,7 +177,15 @@ export class ShipmentLifecycleService {
 
     if (event.courierName) shipment.courierName = event.courierName;
     if (event.trackingUrl) shipment.trackingUrl = event.trackingUrl;
-    if (event.awbNumber && !shipment.awbNumber) shipment.awbNumber = event.awbNumber;
+    if (event.awbNumber && !shipment.awbNumber) {
+      shipment.awbNumber = event.awbNumber;
+      shipment.awbSource = source === 'ADMIN' ? 'MANUAL_ENTRY' : 'PROVIDER';
+      shipment.awbEnteredAt = new Date();
+      if (source === 'ADMIN') shipment.awbEnteredByAdminId = actor.adminId ?? null;
+    }
+    if (isWithCourier(event.status) && !shipment.awbNumber) {
+      throw new BadRequestException(`Enter the courier's AWB for ${shipment.shipmentNumber} before marking it ${event.status.replace(/_/g, ' ').toLowerCase()}`);
+    }
 
     const current = shipment.shipmentStatus;
     const allowed =
@@ -169,11 +201,51 @@ export class ShipmentLifecycleService {
       manager,
       shipment,
       event.status,
-      'WEBHOOK',
-      { reason: `Shipment ${shipment.shipmentNumber} (courier)` },
-      { location: event.location, note: event.note, at: event.eventTime },
+      source,
+      { reason: `Shipment ${shipment.shipmentNumber} (${source === 'ADMIN' ? 'admin' : 'courier'})`, actorAdminId: actor.adminId ?? null },
+      { location: event.location, note: event.note, at: event.eventTime, actorName: actor.name ?? undefined },
     );
     return { shipment, changed: true };
+  }
+
+  /**
+   * FR-LOG-001 manual mode: staff enter the courier and the AWB from the courier's receipt.
+   * Nothing is booked or generated here. The AWB must not be on another shipment.
+   */
+  async setManualCourier(
+    manager: EntityManager,
+    shipmentId: string,
+    input: { courierName: string; awbNumber: string; trackingUrl?: string | null },
+    actor: { adminId: string | null; name: string | null },
+  ): Promise<{ shipment: OrderShipment; previousAwb: string | null }> {
+    const [shipment] = await this.lockShipments(manager, { id: shipmentId });
+    if (!shipment) throw new NotFoundException('Shipment not found');
+    if (shipment.shipmentStatus === ShipmentStatus.CANCELLED) throw new ConflictException(`${shipment.shipmentNumber} is cancelled`);
+    const clash = await manager.findOne(OrderShipment, { where: { awbNumber: input.awbNumber }, select: ['id', 'shipmentNumber'] });
+    if (clash && clash.id !== shipment.id) throw new ConflictException(`AWB ${input.awbNumber} is already used on shipment ${clash.shipmentNumber}`);
+    const previousAwb = shipment.awbNumber;
+    shipment.courierName = input.courierName;
+    shipment.awbNumber = input.awbNumber;
+    shipment.trackingUrl = input.trackingUrl ?? null;
+    shipment.awbSource = 'MANUAL_ENTRY';
+    shipment.awbEnteredByAdminId = actor.adminId;
+    shipment.awbEnteredAt = new Date();
+    shipment.logisticsMode = 'MANUAL';
+    shipment.trackingEvents = [
+      ...(shipment.trackingEvents ?? []),
+      {
+        status: shipment.shipmentStatus,
+        at: new Date().toISOString(),
+        location: null,
+        note: previousAwb && previousAwb !== input.awbNumber
+          ? `Courier details corrected: ${input.courierName}, AWB ${input.awbNumber} (was ${previousAwb})`
+          : `Courier details entered: ${input.courierName}, AWB ${input.awbNumber}`,
+        source: 'ADMIN',
+        ...(actor.name ? { actorName: actor.name } : {}),
+      },
+    ];
+    await this.saveColumns(manager, shipment);
+    return { shipment, previousAwb };
   }
 
   /**

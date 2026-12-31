@@ -103,6 +103,7 @@ export class ServiceabilityCacheService implements OnModuleInit, OnModuleDestroy
         estimatedDaysMax: result.quote?.transitDaysMax ?? null,
         codAvailable: result.quote?.codAvailable ?? false,
         shippingRateCents: result.quote?.rateCents ?? 0,
+        ruleRef: result.quote?.ruleRef ?? null,
         isServiceable: result.isServiceable,
         provider: result.provider,
         lastSyncedAt: new Date(),
@@ -123,6 +124,7 @@ export class ServiceabilityCacheService implements OnModuleInit, OnModuleDestroy
               transitDaysMax: row.estimatedDaysMax ?? row.estimatedDays ?? 0,
               codAvailable: row.codAvailable,
               rateCents: row.shippingRateCents,
+              ...(row.ruleRef ? { ruleRef: row.ruleRef } : {}),
             }
           : null,
     };

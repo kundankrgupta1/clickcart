@@ -40,7 +40,11 @@ export class PincodeServiceabilityCache {
   @Column({ name: 'is_serviceable', type: 'boolean', default: false })
   isServiceable: boolean;
 
-  /** Which LogisticsProvider produced the answer (e.g. `ZONE_RATE_CARD`, `SHIPROCKET`). */
+  /** The rule or quote behind the answer, e.g. "rate-card:v1:REGIONAL". */
+  @Column({ name: 'rule_ref', type: 'varchar', length: 80, nullable: true })
+  ruleRef: string | null;
+
+  /** Which provider produced the answer: "MANUAL@v{rules version}", or a courier's code. */
   @Column({ name: 'provider', type: 'varchar', length: 40 })
   provider: string;
 

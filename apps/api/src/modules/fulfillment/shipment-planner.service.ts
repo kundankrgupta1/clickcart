@@ -1,8 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
-import { Product, ProductVariant, Warehouse, WarehouseInventory } from '../../database/entities';
+import { Product, ProductVariant, Warehouse, WarehouseHoliday, WarehouseInventory } from '../../database/entities';
+import { estimateDeliveryWindow, windowLabel } from './delivery-estimator';
 import { FREE_SHIPPING_THRESHOLD_CENTS } from './fulfillment.constants';
+import { LogisticsSettingsService } from './logistics/logistics-settings.service';
 import { DeliveryEstimate, ServiceabilityService } from './serviceability.service';
+import { addDays, indiaClock } from './warehouse-calendar';
 import { allocateLines, AllocationCandidate } from './utils/allocation.util';
 import { isValidIndianPincode } from './utils/pincode.util';
 import { shipmentChargeableWeightKg } from './utils/weight.util';
@@ -46,7 +49,8 @@ export interface UnavailableLine {
   sku: string | null;
   requestedQty: number;
   availableQty: number;
-  reason: 'NOT_FOUND' | 'OUT_OF_STOCK_FOR_LOCATION' | 'NOT_SERVICEABLE';
+  /** NO_DELIVERY_DATE: served, but the warehouse calendar gives no dispatch day within 60 days. */
+  reason: 'NOT_FOUND' | 'OUT_OF_STOCK_FOR_LOCATION' | 'NOT_SERVICEABLE' | 'NO_DELIVERY_DATE';
 }
 
 export interface DeliveryPlan {
@@ -79,6 +83,7 @@ export class ShipmentPlannerService {
     private readonly dataSource: DataSource,
     private readonly selector: WarehouseSelectorService,
     private readonly serviceability: ServiceabilityService,
+    private readonly logistics: LogisticsSettingsService,
   ) {}
 
   async plan(
@@ -195,8 +200,19 @@ export class ShipmentPlannerService {
       }
     }
 
-    // 5. Quote each shipment (cached serviceability + prep buffer + COD override).
+    // 5. Quote each shipment: serviceability and rate, then the delivery window from the
+    //    warehouse calendar (FR-DEL-001), then the COD override.
     const now = new Date();
+    const settings = await this.logistics.get();
+    const usedWarehouseIds = ranking.filter((r) => byWarehouse.has(r.warehouse.id)).map((r) => r.warehouse.id);
+    const today = indiaClock(now).date;
+    const holidayRows = usedWarehouseIds.length
+      ? await manager
+          .createQueryBuilder(WarehouseHoliday, 'h')
+          .where('h.warehouseId IN (:...ids)', { ids: usedWarehouseIds })
+          .andWhere('h.date BETWEEN :from AND :to', { from: today, to: addDays(today, 90) })
+          .getMany()
+      : [];
     const shipments: PlannedShipment[] = [];
     for (const r of ranking) {
       const shipmentLines = byWarehouse.get(r.warehouse.id);
@@ -210,8 +226,41 @@ export class ShipmentPlannerService {
         deliveryPincode,
         chargeableWeightKg,
       );
-      const prepDays = Math.max(...products.map((p) => p.minPrepDays ?? 1));
+      const productPrepDays = Math.max(...products.map((p) => p.minPrepDays ?? 1));
       const q = quote.isServiceable ? quote.quote : null;
+      const window = q
+        ? estimateDeliveryWindow({
+            at: now,
+            calendar: {
+              workingDays: r.warehouse.workingDays,
+              orderCutoff: r.warehouse.orderCutoff,
+              prepDays: r.warehouse.prepDays,
+              holidays: holidayRows.filter((h) => h.warehouseId === r.warehouse.id).map((h) => h.date),
+            },
+            productPrepDays,
+            pickupDays: settings.pickupDays,
+            courierDays: settings.courierDeliveryDays,
+            transitDaysMin: q.transitDaysMin,
+            transitDaysMax: q.transitDaysMax,
+            bufferDays: settings.deliveryBufferDays,
+          })
+        : null;
+      const estimate: DeliveryEstimate | null =
+        q && window
+          ? {
+              minDays: window.minDays,
+              maxDays: window.maxDays,
+              label: windowLabel(window),
+              earliestDate: window.deliveryStartDate,
+              latestDate: window.deliveryEndDate,
+              dispatchDate: window.dispatchDate,
+              source: quote.source,
+              provider: quote.providerCode,
+              ruleRef: q.ruleRef ?? null,
+              calculatedAt: now.toISOString(),
+              isEstimate: true,
+            }
+          : null;
 
       shipments.push({
         warehouse: {
@@ -232,12 +281,10 @@ export class ShipmentPlannerService {
           ? ServiceabilityService.resolveCod(q.codAvailable, products.map((p) => p.codAllowed))
           : false,
         rateCents: q?.rateCents ?? 0,
-        estimate: q
-          ? ServiceabilityService.buildEstimate(q.transitDaysMin, q.transitDaysMax, prepDays, now)
-          : null,
+        estimate,
       });
 
-      if (!q) {
+      if (!q || !window) {
         for (const l of shipmentLines) {
           unavailable.push({
             variantId: l.variant.id,
@@ -246,7 +293,7 @@ export class ShipmentPlannerService {
             sku: l.variant.sku,
             requestedQty: l.quantity,
             availableQty: 0,
-            reason: 'NOT_SERVICEABLE',
+            reason: q ? 'NO_DELIVERY_DATE' : 'NOT_SERVICEABLE',
           });
         }
       }
@@ -269,13 +316,19 @@ export class ShipmentPlannerService {
     const freeShippingApplied = subtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS;
 
     const estimates = shipments.map((s) => s.estimate).filter((e): e is DeliveryEstimate => Boolean(e));
+    // The order's window ends when its last parcel arrives. A fallback answer anywhere marks the whole estimate.
+    const later = (a: string, b: string) => (a > b ? a : b);
     const estimate: DeliveryEstimate | null = estimates.length
       ? estimates.reduce((acc, e) => ({
+          ...acc,
           minDays: Math.max(acc.minDays, e.minDays),
           maxDays: Math.max(acc.maxDays, e.maxDays),
           label: '',
-          earliestDate: acc.earliestDate > e.earliestDate ? acc.earliestDate : e.earliestDate,
-          latestDate: acc.latestDate > e.latestDate ? acc.latestDate : e.latestDate,
+          earliestDate: later(acc.earliestDate, e.earliestDate),
+          latestDate: later(acc.latestDate, e.latestDate),
+          dispatchDate: later(acc.dispatchDate, e.dispatchDate),
+          source: acc.source === 'FALLBACK' || e.source === 'FALLBACK' ? 'FALLBACK' : acc.source,
+          ruleRef: acc.ruleRef === e.ruleRef ? acc.ruleRef : null,
         }))
       : null;
     if (estimate) {
@@ -291,6 +344,8 @@ export class ShipmentPlannerService {
         shipments.length > 1
           ? `Arrives in ${shipments.length} packages, all within ${estimate.label}`
           : `Delivery in ${estimate.label}`;
+    } else if (unavailable.some((u) => u.reason === 'NO_DELIVERY_DATE')) {
+      message = 'We cannot give a delivery date right now: the warehouse is closed for a long period';
     } else if (unavailable.some((u) => u.reason === 'NOT_SERVICEABLE')) {
       message = `We don't deliver to ${deliveryPincode} yet`;
     } else if (unavailable.some((u) => u.reason === 'OUT_OF_STOCK_FOR_LOCATION')) {

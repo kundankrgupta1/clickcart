@@ -491,17 +491,37 @@ export interface OrderShipment {
   trackingUrl: string | null;
   estimatedDeliveryDate: string | null;
   estimatedDeliveryLabel: string | null;
+  /** Start of the estimated window (estimatedDeliveryDate is its end). */
+  estimatedDeliveryStart?: string | null;
+  estimatedDispatchDate?: string | null;
+  /** Always true: dates are estimates made at checkout, not a delivery commitment. */
+  deliveryDateIsEstimate?: boolean;
+  /** Admin views only. */
+  estimateSource?: 'INTERNAL_RULES' | 'PROVIDER' | 'FALLBACK' | null;
+  estimateRuleRef?: string | null;
+  logisticsMode?: 'MANUAL' | 'API';
+  awbSource?: 'MANUAL_ENTRY' | 'PROVIDER' | null;
+  awbEnteredAt?: string | null;
   shippingCents: number;
   chargeableWeightKg: string;
   trackingEvents: ShipmentTrackingEvent[];
 }
 
+/** FR-DEL-001: an estimate from the warehouse calendar and courier days, never a commitment. */
 export interface DeliveryEstimate {
   minDays: number;
   maxDays: number;
   label: string;
+  /** Delivery window, Indian dates. */
   earliestDate: string;
   latestDate: string;
+  /** Day the parcel should be ready for the courier. */
+  dispatchDate?: string;
+  source?: 'INTERNAL_RULES' | 'PROVIDER' | 'FALLBACK';
+  provider?: string;
+  ruleRef?: string | null;
+  calculatedAt?: string;
+  isEstimate?: true;
 }
 
 export interface ShipsFrom {
@@ -533,7 +553,7 @@ export interface UnavailableLine {
   sku: string | null;
   requestedQty: number;
   availableQty: number;
-  reason: 'NOT_FOUND' | 'OUT_OF_STOCK_FOR_LOCATION' | 'NOT_SERVICEABLE';
+  reason: 'NOT_FOUND' | 'OUT_OF_STOCK_FOR_LOCATION' | 'NOT_SERVICEABLE' | 'NO_DELIVERY_DATE';
 }
 
 export interface ShipmentEstimate {
