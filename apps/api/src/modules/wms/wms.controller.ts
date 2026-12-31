@@ -1,9 +1,13 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AdminRole as R } from '../../database/entities/enums';
+import { DispatchTransferDto, ReceiveTransferDto, TransferQueryDto } from '../stock-transfers/stock-transfers.dto';
+import { StockTransfersService } from '../stock-transfers/stock-transfers.service';
 import {
   AdjustStockDto,
+  BucketMoveDto,
+  InspectStockDto,
   CatalogSearchDto,
   CreateStaffDto,
   CycleCountDto,
@@ -36,6 +40,7 @@ export class WmsController {
     private readonly fulfilment: WmsFulfilmentService,
     private readonly inventory: WmsInventoryService,
     private readonly staff: WmsStaffService,
+    private readonly transfers: StockTransfersService,
   ) {}
 
   @Get('me')
@@ -117,21 +122,89 @@ export class WmsController {
   @Post('inventory/receive')
   @WmsRoles(R.INVENTORY)
   @ApiOperation({ summary: 'Goods receipt (GRN): add units and shelve them' })
-  receive(@CurrentStaff() ctx: WmsContext, @Body() dto: ReceiveStockDto) {
-    return this.inventory.receive(ctx, dto);
+  receive(@CurrentStaff() ctx: WmsContext, @Body() dto: ReceiveStockDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.receive(ctx, dto, key);
   }
 
   @Post('inventory/adjust')
   @WmsRoles(R.INVENTORY)
-  adjust(@CurrentStaff() ctx: WmsContext, @Body() dto: AdjustStockDto) {
-    return this.inventory.adjust(ctx, dto);
+  adjust(@CurrentStaff() ctx: WmsContext, @Body() dto: AdjustStockDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.adjust(ctx, dto, key);
   }
 
   @Post('inventory/count')
   @WmsRoles(R.INVENTORY)
   @ApiOperation({ summary: 'Cycle count: set on-hand to the counted quantity' })
-  count(@CurrentStaff() ctx: WmsContext, @Body() dto: CycleCountDto) {
-    return this.inventory.count(ctx, dto);
+  count(@CurrentStaff() ctx: WmsContext, @Body() dto: CycleCountDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.count(ctx, dto, key);
+  }
+
+  @Post('inventory/damage')
+  @WmsRoles(R.INVENTORY)
+  @ApiOperation({ summary: 'Move sellable units to damaged stock' })
+  damage(@CurrentStaff() ctx: WmsContext, @Body() dto: BucketMoveDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.markDamaged(ctx, dto, key);
+  }
+
+  @Post('inventory/quarantine')
+  @WmsRoles(R.INVENTORY)
+  @ApiOperation({ summary: 'Hold sellable units for inspection' })
+  quarantine(@CurrentStaff() ctx: WmsContext, @Body() dto: BucketMoveDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.quarantine(ctx, dto, key);
+  }
+
+  @Post('inventory/inspect')
+  @WmsRoles(R.INVENTORY)
+  @ApiOperation({ summary: 'Inspect quarantined units (returns): restock or mark damaged' })
+  inspect(@CurrentStaff() ctx: WmsContext, @Body() dto: InspectStockDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.inspect(ctx, dto, key);
+  }
+
+  @Post('inventory/write-off')
+  @WmsRoles(R.INVENTORY)
+  @ApiOperation({ summary: 'Remove damaged units from the warehouse' })
+  writeOff(@CurrentStaff() ctx: WmsContext, @Body() dto: BucketMoveDto, @Headers('idempotency-key') key?: string) {
+    return this.inventory.writeOff(ctx, dto, key);
+  }
+
+  // ------------------------------------------------------------ stock transfers (this warehouse's side)
+
+  @Get('transfers')
+  @WmsRoles(R.INVENTORY, R.DISPATCHER)
+  listTransfers(@CurrentStaff() ctx: WmsContext, @Query() q: TransferQueryDto) {
+    return this.transfers.list(q, ctx.warehouseId);
+  }
+
+  @Get('transfers/:id')
+  @WmsRoles(R.INVENTORY, R.DISPATCHER)
+  getTransfer(@CurrentStaff() ctx: WmsContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.transfers.get(id, ctx.warehouseId);
+  }
+
+  @Post('transfers/:id/dispatch')
+  @WmsRoles(R.DISPATCHER)
+  @ApiOperation({ summary: 'Source warehouse: record dispatch with the document issued' })
+  async dispatchTransfer(
+    @CurrentStaff() ctx: WmsContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DispatchTransferDto,
+    @Headers('idempotency-key') key?: string,
+  ) {
+    await this.transfers.get(id, ctx.warehouseId);
+    return this.transfers.dispatch(id, dto, { adminId: ctx.adminId, name: ctx.name, warehouseId: ctx.warehouseId }, key);
+  }
+
+  @Post('transfers/:id/receive')
+  @WmsRoles(R.INVENTORY)
+  @ApiOperation({ summary: 'Destination warehouse: record units received (partial allowed)' })
+  async receiveTransfer(
+    @CurrentStaff() ctx: WmsContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReceiveTransferDto,
+    @Headers('idempotency-key') key?: string,
+  ) {
+    await this.transfers.get(id, ctx.warehouseId);
+    return this.transfers.receive(id, dto, { adminId: ctx.adminId, name: ctx.name, warehouseId: ctx.warehouseId }, key);
   }
 
   @Patch('inventory/:variantId')

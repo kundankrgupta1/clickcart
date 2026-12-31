@@ -2,6 +2,7 @@
 
 import { Button } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/primitives';
+import { WarehouseCalendarPanel } from '@/components/WarehouseCalendarPanel';
 import { WarehouseTeamPanel } from '@/components/WarehouseTeamPanel';
 import { useAdminAuth } from '@/context/AuthContext';
 import {
@@ -13,7 +14,7 @@ import {
     WarehouseInput,
 } from '@/lib/api-client';
 import { Category, Warehouse } from '@/lib/types';
-import { Boxes, MapPin, Pencil, Plus, Power, Trash2, Users, Warehouse as WarehouseIcon } from 'lucide-react';
+import { ArrowLeftRight, Boxes, CalendarDays, MapPin, Pencil, Plus, Power, Trash2, Users, Warehouse as WarehouseIcon } from 'lucide-react';
 import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
 
@@ -29,7 +30,16 @@ const EMPTY_FORM = {
     priority: '100',
     isActive: true,
     supportedCategories: [] as string[],
+    opensAt: '09:00',
+    closesAt: '19:00',
+    orderCutoff: '14:00',
+    workingDays: [1, 2, 3, 4, 5, 6] as number[],
+    prepDays: '1',
+    dailyCapacity: '',
+    logisticsProviders: '',
 };
+const DAYS: Array<[number, string]> = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
+const hm = (t?: string) => (t ? t.slice(0, 5) : '');
 type FormState = typeof EMPTY_FORM;
 
 const toForm = (w: Warehouse): FormState => ({
@@ -44,6 +54,13 @@ const toForm = (w: Warehouse): FormState => ({
     priority: String(w.priority),
     isActive: w.isActive,
     supportedCategories: w.supportedCategories ?? [],
+    opensAt: hm(w.opensAt) || '09:00',
+    closesAt: hm(w.closesAt) || '19:00',
+    orderCutoff: hm(w.orderCutoff) || '14:00',
+    workingDays: w.workingDays ?? [1, 2, 3, 4, 5, 6],
+    prepDays: String(w.prepDays ?? 1),
+    dailyCapacity: w.dailyCapacity == null ? '' : String(w.dailyCapacity),
+    logisticsProviders: (w.logisticsProviders ?? []).join(', '),
 });
 
 const toPayload = (f: FormState): WarehouseInput => ({
@@ -58,6 +75,13 @@ const toPayload = (f: FormState): WarehouseInput => ({
     priority: Number(f.priority || 100),
     isActive: f.isActive,
     supportedCategories: f.supportedCategories,
+    opensAt: f.opensAt,
+    closesAt: f.closesAt,
+    orderCutoff: f.orderCutoff,
+    workingDays: f.workingDays,
+    prepDays: Number(f.prepDays || 0),
+    dailyCapacity: f.dailyCapacity === '' ? null : Number(f.dailyCapacity),
+    logisticsProviders: f.logisticsProviders.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
 });
 
 export default function WarehousesPage() {
@@ -70,6 +94,7 @@ export default function WarehousesPage() {
     const [saving, setSaving] = useState(false);
     const [notice, setNotice] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
     const [teamFor, setTeamFor] = useState<string | null>(null);
+    const [calendarFor, setCalendarFor] = useState<string | null>(null);
 
     const load = async () => {
         try {
@@ -166,6 +191,13 @@ export default function WarehousesPage() {
                 </div>
                 <div className="flex gap-2">
                     <Link
+                        href="/stock-transfers"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-white p-3 text-sm font-semibold text-brand-ink hover:bg-brand-subtle"
+                    >
+                        <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+                        Transfers
+                    </Link>
+                    <Link
                         href="/warehouse-stock"
                         className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-white p-3 text-sm font-semibold text-brand-ink hover:bg-brand-subtle"
                     >
@@ -218,6 +250,39 @@ export default function WarehousesPage() {
                             </label>
                         </div>
 
+                        <fieldset className="rounded-xl border border-brand-border p-4">
+                            <legend className="px-1 text-xs font-semibold text-brand-muted">Hours and order cut-off (Indian time)</legend>
+                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                                {field('opensAt', 'Opens', { type: 'time', required: true })}
+                                {field('closesAt', 'Closes', { type: 'time', required: true })}
+                                {field('orderCutoff', 'Order cut-off', { type: 'time', required: true })}
+                                {field('prepDays', 'Preparation (working days)', { type: 'number', min: 0, max: 30, required: true })}
+                                {field('dailyCapacity', 'Shipments per day (optional)', { type: 'number', min: 1 })}
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Working days">
+                                <span className="text-xs font-semibold text-brand-muted">Working days</span>
+                                {DAYS.map(([d, label]) => {
+                                    const on = form.workingDays.includes(d);
+                                    return (
+                                        <label key={d} className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium ${on ? 'border-brand-primary bg-blue-50 text-brand-ink' : 'border-brand-border text-brand-muted'}`}>
+                                            <input
+                                                type="checkbox"
+                                                checked={on}
+                                                onChange={() => setForm({ ...form, workingDays: on ? form.workingDays.filter((x) => x !== d) : [...form.workingDays, d].sort() })}
+                                                className="h-3.5 w-3.5 accent-brand-primary"
+                                            />
+                                            {label}
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                            <p className="mt-2 text-xs text-brand-muted">
+                                Orders placed before the cut-off on a working day start processing that day; later orders start on the next working day.
+                                Holidays are set from the warehouse card.
+                            </p>
+                            <div className="mt-3">{field('logisticsProviders', 'Logistics providers (codes, comma-separated; empty = any)', { maxLength: 400 })}</div>
+                        </fieldset>
+
                         <fieldset>
                             <legend className="text-xs font-semibold text-brand-muted">
                                 Categories this warehouse fulfils (none selected = all categories)
@@ -263,6 +328,10 @@ export default function WarehousesPage() {
                 </Card>
             )}
 
+            {calendarFor && warehouses.some((w) => w.id === calendarFor) && (
+                <WarehouseCalendarPanel warehouse={warehouses.find((w) => w.id === calendarFor)!} onClose={() => setCalendarFor(null)} />
+            )}
+
             {teamFor && warehouses.some((w) => w.id === teamFor) && (
                 <WarehouseTeamPanel
                     warehouse={warehouses.find((w) => w.id === teamFor)!}
@@ -303,6 +372,10 @@ export default function WarehousesPage() {
                                     ['SKUs', w.stats?.skuCount ?? 0],
                                     ['On hand', w.stats?.stockQty ?? 0],
                                     ['Reserved', w.stats?.reservedQty ?? 0],
+                                    ['Damaged', w.stats?.damagedQty ?? 0],
+                                    ['Quarantine', w.stats?.quarantinedQty ?? 0],
+                                    ['Inbound', w.stats?.inTransitQty ?? 0],
+                                    ['GST', w.gstRegistrationId ? 'Linked' : 'None'],
                                 ].map(([label, value]) => (
                                     <div key={label as string} className="rounded-lg bg-brand-subtle px-2 py-2">
                                         <dt className="text-[10px] font-semibold uppercase text-brand-muted">{label}</dt>
@@ -312,6 +385,10 @@ export default function WarehousesPage() {
                             </dl>
 
                             <p className="mt-3 text-xs text-brand-muted">
+                                {(w.workingDays ?? []).map((d) => DAYS[d - 1]?.[1]).join(' ')} · {hm(w.opensAt)}–{hm(w.closesAt)} · cut-off {hm(w.orderCutoff)} · prep {w.prepDays ?? 0}d
+                                {w.stateCode ? '' : ' · state not recognised for GST'}
+                            </p>
+                            <p className="mt-1 text-xs text-brand-muted">
                                 Fulfils:{' '}
                                 {w.supportedCategories?.length
                                     ? w.supportedCategories.map(categoryName).join(', ')
@@ -333,6 +410,17 @@ export default function WarehousesPage() {
                                 >
                                     <Users className="h-3.5 w-3.5" />
                                     Team
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setCalendarFor(w.id);
+                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                    }}
+                                >
+                                    <CalendarDays className="h-3.5 w-3.5" />
+                                    Calendar
                                 </Button>
                                 <Button size="sm" variant="ghost" onClick={() => toggleActive(w)}>
                                     <Power className="h-3.5 w-3.5" />

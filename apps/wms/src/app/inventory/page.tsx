@@ -2,8 +2,20 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { ClipboardList, MapPin, PackagePlus, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
-import { adjustStock, countStock, fetchStock, receiveStock, searchCatalog, updateStockRow } from '@/lib/api';
+import { ClipboardList, MapPin, PackagePlus, RefreshCw, Search, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import {
+  adjustStock,
+  countStock,
+  fetchStock,
+  inspectStock,
+  markDamaged,
+  newKey,
+  quarantineStock,
+  receiveStock,
+  searchCatalog,
+  updateStockRow,
+  writeOffDamaged,
+} from '@/lib/api';
 import { useAction, useLoad } from '@/lib/useLoad';
 import { useWmsAuth } from '@/context/AuthContext';
 import { attrText, can, fmtNum } from '@/lib/format';
@@ -14,10 +26,10 @@ import { EmptyState, ErrorNote, Field, Modal, PageHeader, Pager, SuccessNote, in
 
 const LIMIT = 50;
 type Filter = 'all' | 'low' | 'out';
-type Dialog = { kind: 'receive'; row?: StockRow } | { kind: 'adjust' | 'count' | 'location'; row: StockRow };
+type Dialog = { kind: 'receive'; row?: StockRow } | { kind: 'adjust' | 'count' | 'location' | 'condition'; row: StockRow };
 
 const REASONS: Array<{ value: AdjustmentReason; label: string; sign: 1 | -1 }> = [
-  { value: 'DAMAGED', label: 'Damaged', sign: -1 },
+  { value: 'DAMAGED', label: 'Damaged (kept as damaged stock)', sign: -1 },
   { value: 'LOST', label: 'Lost / missing', sign: -1 },
   { value: 'EXPIRED', label: 'Expired', sign: -1 },
   { value: 'FOUND', label: 'Found', sign: 1 },
@@ -139,6 +151,7 @@ function Inventory() {
                 <th className="px-4 py-3 text-right font-semibold">Reserved</th>
                 <th className="px-4 py-3 text-right font-semibold">Available</th>
                 <th className="px-4 py-3 text-right font-semibold">Reorder at</th>
+                <th className="px-4 py-3 text-right font-semibold">Not sellable</th>
                 {canEdit && <th className="px-4 py-3 font-semibold">Actions</th>}
               </tr>
             </thead>
@@ -164,6 +177,17 @@ function Inventory() {
                     </Badge>
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-brand-muted">{r.reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3 text-right text-[11px] leading-tight text-brand-muted">
+                    {r.damagedQty || r.quarantinedQty || r.inTransitQty ? (
+                      <>
+                        {r.damagedQty > 0 && <span className="block text-red-700">{fmtNum(r.damagedQty)} damaged</span>}
+                        {r.quarantinedQty > 0 && <span className="block text-amber-700">{fmtNum(r.quarantinedQty)} to inspect</span>}
+                        {r.inTransitQty > 0 && <span className="block">{fmtNum(r.inTransitQty)} inbound</span>}
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   {canEdit && (
                     <td className="px-4 py-3">
                       <div className="flex gap-1">
@@ -171,6 +195,7 @@ function Inventory() {
                         <IconBtn label="Adjust" onClick={() => setDialog({ kind: 'adjust', row: r })} icon={SlidersHorizontal} />
                         <IconBtn label="Count" onClick={() => setDialog({ kind: 'count', row: r })} icon={ClipboardList} />
                         <IconBtn label="Shelf" onClick={() => setDialog({ kind: 'location', row: r })} icon={MapPin} />
+                        <IconBtn label="Condition" onClick={() => setDialog({ kind: 'condition', row: r })} icon={ShieldAlert} />
                       </div>
                     </td>
                   )}
@@ -186,6 +211,7 @@ function Inventory() {
       {dialog?.kind === 'adjust' && <AdjustDialog row={dialog.row} onClose={() => setDialog(null)} onDone={finished} />}
       {dialog?.kind === 'count' && <CountDialog row={dialog.row} onClose={() => setDialog(null)} onDone={finished} />}
       {dialog?.kind === 'location' && <LocationDialog row={dialog.row} onClose={() => setDialog(null)} onDone={finished} />}
+      {dialog?.kind === 'condition' && <ConditionDialog row={dialog.row} onClose={() => setDialog(null)} onDone={finished} />}
     </div>
   );
 }
@@ -213,6 +239,8 @@ function RowSummary({ row }: { row: StockRow }) {
         <span className="text-brand-muted">
           On hand {row.stockQty} · reserved {row.reservedQty} · available {row.availableQty}
           {row.shelfLocation ? ` · shelf ${row.shelfLocation}` : ''}
+          {row.damagedQty ? ` · damaged ${row.damagedQty}` : ''}
+          {row.quarantinedQty ? ` · to inspect ${row.quarantinedQty}` : ''}
         </span>
       ) : (
         <span className="text-brand-muted">Not stocked here yet</span>
@@ -554,6 +582,91 @@ function LocationDialog({ row, onClose, onDone }: DialogProps & { row: StockRow 
             Cancel
           </Button>
           <Button type="submit" disabled={action.busy}>
+            {action.busy ? 'Saving...' : 'Save'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+type ConditionAction = 'damage' | 'quarantine' | 'inspect' | 'writeoff';
+const CONDITION_ACTIONS: Array<{ value: ConditionAction; label: string; hint: string }> = [
+  { value: 'damage', label: 'Mark damaged', hint: 'Free sellable units move to damaged stock and stop being sold.' },
+  { value: 'quarantine', label: 'Hold for inspection', hint: 'Free sellable units are held (not sold) until inspected.' },
+  { value: 'inspect', label: 'Inspect held units', hint: 'Courier returns and held units: put good ones back on sale, the rest to damaged.' },
+  { value: 'writeoff', label: 'Write off damaged', hint: 'Damaged units leave the warehouse (disposed or returned to vendor).' },
+];
+
+/** Damaged and quarantined stock (returns inspection, write-offs). */
+function ConditionDialog({ row, onClose, onDone }: DialogProps & { row: StockRow }) {
+  const action = useAction();
+  const [key] = useState(newKey);
+  const [kind, setKind] = useState<ConditionAction>(row.quarantinedQty > 0 ? 'inspect' : 'damage');
+  const [qty, setQty] = useState('');
+  const [restock, setRestock] = useState('');
+  const [damaged, setDamaged] = useState('');
+  const [note, setNote] = useState('');
+  const max = kind === 'writeoff' ? row.damagedQty : kind === 'inspect' ? row.quarantinedQty : row.availableQty;
+  const inspectTotal = Number(restock || 0) + Number(damaged || 0);
+  const ready = kind === 'inspect' ? inspectTotal > 0 && inspectTotal <= max : Number(qty) > 0 && Number(qty) <= max;
+
+  return (
+    <Modal title="Stock condition" onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const n = note.trim() || undefined;
+          const body = { variantId: row.variantId, quantity: Number(qty), note: n };
+          const res = await action.run((t) =>
+            kind === 'damage'
+              ? markDamaged(t, body, key)
+              : kind === 'quarantine'
+                ? quarantineStock(t, body, key)
+                : kind === 'writeoff'
+                  ? writeOffDamaged(t, body, key)
+                  : inspectStock(t, { variantId: row.variantId, restockQty: Number(restock || 0), damagedQty: Number(damaged || 0), note: n }, key),
+          );
+          if (res) {
+            onDone(`${row.sku}: available ${res.availableQty}, damaged ${res.damagedQty}, held for inspection ${res.quarantinedQty}.`);
+          }
+        }}
+      >
+        <RowSummary row={row} />
+        <ErrorNote message={action.error} />
+        <Field label="What happened" htmlFor="cond-kind" hint={CONDITION_ACTIONS.find((a) => a.value === kind)?.hint}>
+          <select id="cond-kind" value={kind} onChange={(e) => setKind(e.target.value as ConditionAction)} className={inputClass}>
+            {CONDITION_ACTIONS.map((a) => (
+              <option key={a.value} value={a.value}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {kind === 'inspect' ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Back on sale" htmlFor="cond-restock">
+              <input id="cond-restock" type="number" min={0} max={max} value={restock} onChange={(e) => setRestock(e.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Damaged" htmlFor="cond-damaged">
+              <input id="cond-damaged" type="number" min={0} max={max} value={damaged} onChange={(e) => setDamaged(e.target.value)} className={inputClass} />
+            </Field>
+          </div>
+        ) : (
+          <Field label="Units" htmlFor="cond-units">
+            <input id="cond-units" type="number" min={1} max={max} required value={qty} onChange={(e) => setQty(e.target.value)} className={inputClass} />
+          </Field>
+        )}
+        <p className="text-[11px] text-brand-muted">Up to {max} units for this action.</p>
+        <Field label="Note" htmlFor="cond-note">
+          <input id="cond-note" maxLength={150} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={action.busy || !ready}>
             {action.busy ? 'Saving...' : 'Save'}
           </Button>
         </div>

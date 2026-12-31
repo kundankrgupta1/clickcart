@@ -123,3 +123,27 @@ States and union territories with GST state codes.
 - Tax rules: `GET/POST /admin/tax/rules` (POST creates a DRAFT), `PUT /admin/tax/rules/:id` (drafts only), `POST /admin/tax/rules/:id/verify` `{ verifiedByName, notificationRef, confirmChecked: true }` (409 if it overlaps a verified rule with the same priority), `POST /admin/tax/rules/:id/end` `{ effectiveTo }` (earlier only), `POST /admin/tax/rules/:id/retire`, `GET /admin/tax/rules/:id/audit`. Rules are never deleted.
 - `GET /admin/tax/coverage`: what still uses the provisional rate today.
 - Product create and update accept `hsnCode` (must exist and be active; omitted on update keeps the current one). Variants accept `hsnCode` with `hsnOverrideReason`.
+
+## Warehouse and inventory (Phase 4)
+
+All stock-changing POSTs below accept an optional `Idempotency-Key` header (8–64 characters). A retry with the same key and body returns the first result and moves nothing; the same key with a different body returns 409.
+
+Admin (central admins):
+- `GET/POST/PATCH /api/v1/admin/warehouses…`: new fields `opensAt`, `closesAt`, `orderCutoff` (HH:MM), `workingDays` (1–7), `prepDays`, `dailyCapacity`, `logisticsProviders`; read-only `stateCode`; stats add damaged, quarantined and in-transit units. Changing the state of a warehouse linked to a GSTIN of another state returns 400. Delete is refused while damaged, quarantined or in-transit units or transfers exist.
+- `GET/POST /api/v1/admin/warehouses/:id/holidays`, `DELETE …/holidays/:holidayId`.
+- `GET /api/v1/admin/warehouses/:id/calendar?at=`: `processingStartDate`, `dispatchReadyDate` for an order placed then.
+- `GET /api/v1/admin/stock-transfers?status=&warehouseId=`, `GET /api/v1/admin/stock-transfers/:id`.
+- `POST /api/v1/admin/stock-transfers` {sourceWarehouseId, destinationWarehouseId, reason?, items[{variantId, quantity, unitValueCents?}]}.
+- `POST …/:id/approve | reject | cancel` {note?}; approve reserves the units at the source; cancel of an approved transfer releases them.
+- `POST …/:id/dispatch` {items?[{variantId, quantity}], documentType DELIVERY_CHALLAN|TAX_INVOICE, documentNumber, ewayBillNumber? (12 digits), carrierName?, carrierReference?, acknowledgeTaxNotDetermined?}.
+- `POST …/:id/receive` {items[{variantId, receivedQty, damagedQty}], note?}; partial and repeated receipts allowed.
+- `POST …/:id/close` {note}: units still in transit become short.
+- `GET /api/v1/admin/inventory/reconciliation?warehouseId=`: read-only comparison of every stock row with its movements, and of variant totals with warehouse rows.
+
+WMS (own warehouse only):
+- `POST /api/v1/wms/inventory/damage | quarantine | write-off` {variantId, quantity, note?} (INVENTORY).
+- `POST /api/v1/wms/inventory/inspect` {variantId, restockQty, damagedQty, note?} (INVENTORY).
+- `POST /api/v1/wms/inventory/adjust` with reason DAMAGED and a negative delta now moves the units to damaged stock instead of removing them.
+- Stock rows and movements include the new buckets and deltas.
+- `GET /api/v1/wms/transfers`, `GET /api/v1/wms/transfers/:id` (INVENTORY, DISPATCHER): only transfers from or to this warehouse.
+- `POST /api/v1/wms/transfers/:id/dispatch` (DISPATCHER, source only; 403 otherwise), `POST /api/v1/wms/transfers/:id/receive` (INVENTORY, destination only).

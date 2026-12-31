@@ -103,3 +103,18 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - Shipping stays outside the GST breakdown.
 - No GSTIN look-up, e-invoicing, IRN or e-way bill integration. Nothing claims to have one.
 - Placing an order with a coupon has not been run end to end. The admin and storefront screens are not browser-tested.
+
+## Phase 4: what changed (2026-12-31)
+
+- **Warehouse calendar:** hours, working days, order cut-off, preparation days, holidays, capacity (informational) and logistics provider codes; a preview of when an order placed now starts and is ready. State code kept for GST; a linked warehouse cannot change state.
+- **Stock buckets:** damaged, quarantined and in transit alongside on hand and reserved. Courier returns go to quarantine for inspection. WMS "Condition" action: mark damaged, hold for inspection, inspect, write off.
+- **One stock service, one ledger:** every change is a guarded update with one movement carrying every bucket's change. An opening balance was backfilled so each stock row now equals its movements; admin can run a read-only reconciliation.
+- **Idempotency:** manual stock operations and transfer steps accept an Idempotency-Key and are applied once.
+- **Transfers:** request, approve (stock held), dispatch with document numbers, partial receipts with damaged units, close with shortage; admin pages and WMS dispatch / receive.
+
+## Known limits after Phase 4
+
+- Transfer tax: the system classifies the GST position and records the documents, but does not create invoices, challans or e-way bills, value goods, or charge tax on transfers. A tax professional must confirm the treatment (brief §24). No warehouse has a GST registration linked yet, so every transfer is "not determined" and needs the confirmation.
+- The calendar is not yet used for delivery estimates or allocation (Phase 5). Daily capacity is not enforced.
+- No separation of duties on approval. No stock-take (full count) workflow beyond per-SKU cycle counts.
+- The dev API (`npm run start:dev`) stopped responding after the Phase 4 files were added and did not rebuild; it needs a restart. Live endpoints and screens are therefore not checked yet.

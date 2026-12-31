@@ -118,3 +118,19 @@ The brief asks for verified official data checked by a tax professional before r
 - Registration: GSTIN 10KAKPK7555Q1ZX, Bihar (10), Regular, active; legal name Manish Kumar, trade name Khushbu Enterprises. The registered address was not supplied and shows a placeholder.
 - No warehouse is linked: all three warehouses are outside Bihar (Bengaluru, Mumbai, Delhi), and a GSTIN covers only its own state. Until a Bihar warehouse is added or the other states are registered, lines get the rate above but the CGST, SGST and IGST split stays unknown (reason NO_GST_REGISTRATION).
 - Open with the owner: sarees (usually fabric headings at a flat rate, not in the schedule) and the Cetaphil liquid face wash have no HSN; inclusive prices from ₹2,625.01 to ₹2,950 fall between the two clothing bands and stay provisional; some kitchen and table articles (7323, 7615, 7013, 9617) may have moved to 5% in the 2025 rate changes and should be checked.
+
+## Warehouses and inventory (FR-WHS-001, FR-INV-001/002/003)
+
+These are defaults chosen for Phase 4. The owner can change them.
+
+- BR-WHS-001: warehouse hours, cut-off and holidays are in Indian time. An order placed before the cut-off on a working, non-holiday day starts processing that day; otherwise on the next working day. Ready for the courier after the preparation days, counted in working days. A warehouse with no working day in the next 60 days has no date.
+- BR-WHS-002: a warehouse can only be linked to a GSTIN of its own state, and cannot be moved to another state while linked.
+- BR-INV-001: buckets: sellable on hand (includes reserved), reserved, damaged, quarantined and in transit. Only available units (on hand − reserved) can be sold, marked damaged, quarantined or put on a transfer.
+- BR-INV-002: every stock change goes through WarehouseStockService as one guarded update that keeps every bucket ≥ 0 and reserved ≤ on hand, with one movement row carrying the change of every bucket. Each stock row must equal the sum of its movements (checked by the reconciliation report, which never corrects anything itself).
+- BR-INV-003: manual stock operations and transfer steps can carry an Idempotency-Key; a retried request is applied once. Order and shipment stock moves are protected by their locked status transitions.
+- BR-INV-004: courier returns (RTO) go to quarantine, not straight back on sale. Inspection puts them back on sale or moves them to damaged. (Before Phase 4 they went straight back on sale.)
+- BR-INV-005: a WMS adjustment "Damaged" with units removed keeps them as damaged stock; write-off removes damaged units.
+- BR-TRF-001: transfer workflow: requested → approved (source units reserved) → in transit (dispatched with documents) → partly received → received, or closed with the remaining units recorded as short. Rejected and cancelled end it before dispatch. Units approved but not sent are released at dispatch.
+- BR-TRF-002: only the source warehouse dispatches and only the destination receives. Head office requests, approves, cancels and closes. The requester may also approve (no separation of duties yet).
+- BR-TRF-003: GST treatment is fixed at dispatch from the warehouses' registrations: same GSTIN, different GSTINs, or not determined (a warehouse has none). Between different GSTINs the document must be a tax invoice. When not determined, dispatch needs an explicit confirmation, and the confirming person's name is stored. The system records the document and e-way bill numbers issued elsewhere; it does not create invoices, challans or e-way bills, value the goods for tax, or calculate tax on transfers. This needs a tax professional's review (brief §24).
+- BR-TRF-004: damaged units on receipt go to the destination's damaged stock; shortages are written off from in transit when the transfer is closed. Either marks the transfer as having a discrepancy.

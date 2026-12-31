@@ -260,6 +260,52 @@ export class AdjustStockDto {
   note?: string;
 }
 
+/** Move units between sellable, damaged and quarantined stock, or write damaged units off. */
+export class BucketMoveDto {
+  @ApiProperty()
+  @IsUUID()
+  variantId: string;
+
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  quantity: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(150)
+  note?: string;
+}
+
+/** Inspection of quarantined units: some go back on sale, some to damaged. */
+export class InspectStockDto {
+  @ApiProperty()
+  @IsUUID()
+  variantId: string;
+
+  @ApiProperty({ minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  restockQty: number;
+
+  @ApiProperty({ minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  damagedQty: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(150)
+  note?: string;
+}
+
 export class CycleCountDto {
   @ApiProperty()
   @IsUUID()

@@ -10,7 +10,7 @@ Run the unit tests with `cd apps/api && npx jest`. On low-memory machines, set `
 
 ## Current results (2026-12-30)
 
-12 suites, **126 tests, all passing** (23 before Phase 0, 46 after migrations, 80 after Phase 1, 92 after Phase 2).
+14 suites, **138 tests, all passing** (23 before Phase 0, 46 after migrations, 80 after Phase 1, 92 after Phase 2, 126 after Phase 3).
 
 | Suite | Tests | Covers |
 |---|---|---|
@@ -112,3 +112,10 @@ A disposable PostgreSQL database for tests (for example, the `docker-compose.yml
 **Not tested:**
 - Placing a real order with a coupon. That needs a signed-in customer and a payment. The same pricing code is covered by the integration run, but the order-writing part (snapshot columns, redemption rows, 409 on a changed total) has not been run.
 - The admin and storefront screens. They are type-checked only, not browser-tested.
+
+## Phase 4 checks (2026-12-31)
+
+- Unit: `warehouse-calendar.spec.ts` (6: Indian date across UTC midnight, cut-off, weekends, holidays, preparation days, validation) and `transfer-rules.spec.ts` (6: workflow, GST treatment, document rules, outstanding units, request hashing).
+- Integration (`scratchpad/p4/phase4-integration.ts`, real database, one transaction rolled back, each service transaction a savepoint): **30 of 30 passed**. Covers create with idempotency (same key same body → same transfer; different body → 409), approve reserving once on retry, dispatch refused without the tax confirmation, cross-warehouse permission (403), partial dispatch releasing the rest, receipt with damaged units and a retried receipt applied once, over-receipt refused, close with shortage, event history, cancel releasing the reservation, over-reservation refused, damage / quarantine / inspection / write-off / courier return buckets, order reserve / ship / release on the rewritten primitives, and the reconciliation report balancing. Nothing was left behind.
+- After the migrations: all 656 stock rows reconcile with the ledger; variant totals equal warehouse rows.
+- Not tested: the live HTTP endpoints (the dev API did not restart after the change; see status), concurrent duplicate requests, and every screen (admin Warehouses, Stock transfers, WMS Inventory Condition, WMS Transfers) in a browser.

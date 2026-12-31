@@ -1,10 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { StockOperationsService } from '../stock-transfers/stock-operations.service';
 import { DataSource } from 'typeorm';
 import { InventoryChangeType, ProductVariant, Warehouse, WarehouseInventory } from '../../database/entities';
 import { isCategorySupported } from '../fulfillment/warehouse-selector.service';
 import { WarehouseStockService } from '../fulfillment/warehouse-stock.service';
 import {
   AdjustStockDto,
+  BucketMoveDto,
+  InspectStockDto,
   CatalogSearchDto,
   CycleCountDto,
   InventoryLogQueryDto,
@@ -26,6 +29,7 @@ export class WmsInventoryService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly stock: WarehouseStockService,
+    private readonly ops: StockOperationsService,
   ) {}
 
   async list(ctx: WmsContext, query: WmsStockQueryDto) {
@@ -49,6 +53,7 @@ export class WmsInventoryService {
     const [{ total }] = await this.dataSource.query(`SELECT COUNT(*)::int AS total ${from}`, params);
     const rows: Array<Record<string, unknown>> = await this.dataSource.query(
       `SELECT inv.id, inv.variant_id, inv.product_id, inv.stock_qty, inv.reserved_qty, inv.shelf_location,
+              inv.damaged_qty, inv.quarantined_qty, inv.in_transit_qty,
               inv.reorder_level, inv.updated_at, v.sku, v.attributes, v.is_active AS variant_active,
               p.title, p.status AS product_status,
               (SELECT pi.url FROM product_images pi WHERE pi.product_id = p.id
@@ -74,6 +79,7 @@ export class WmsInventoryService {
       `SELECT v.id AS variant_id, v.sku, v.attributes, v.is_active AS variant_active,
               p.id AS product_id, p.title, p.status AS product_status,
               inv.id, inv.stock_qty, inv.reserved_qty, inv.shelf_location, inv.reorder_level, inv.updated_at,
+              inv.damaged_qty, inv.quarantined_qty, inv.in_transit_qty,
               (SELECT pi.url FROM product_images pi WHERE pi.product_id = p.id
                 ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) AS image_url
          FROM product_variants v
@@ -88,36 +94,44 @@ export class WmsInventoryService {
   }
 
   /** Goods receipt (GRN / put-away): units arrive and go on a shelf. */
-  async receive(ctx: WmsContext, dto: ReceiveStockDto) {
+  async receive(ctx: WmsContext, dto: ReceiveStockDto, key?: string) {
     await this.assertStockable(ctx, dto.variantId);
-    await this.dataSource.transaction((manager) =>
-      this.stock.adjust(manager, ctx.warehouseId, dto.variantId, dto.quantity, {
+    await this.ops.run(key, 'wms.receive', ctx.warehouseId, dto, async (manager) => {
+      await this.stock.adjust(manager, ctx.warehouseId, dto.variantId, dto.quantity, {
         reason: `Received${dto.reference ? ` ${dto.reference}` : ''} by ${ctx.name}`,
         actorAdminId: ctx.adminId,
         changeType: InventoryChangeType.RESTOCK,
         shelfLocation: dto.shelfLocation || undefined,
-      }),
-    );
+      });
+      return true;
+    });
     return this.getRow(ctx, dto.variantId);
   }
 
   /** Damage / loss / found / returns put back: +/- units with a reason code. */
-  async adjust(ctx: WmsContext, dto: AdjustStockDto) {
+  /** +/- sellable units with a reason code. Removing units as DAMAGED keeps them, in damaged stock. */
+  async adjust(ctx: WmsContext, dto: AdjustStockDto, key?: string) {
     if (dto.delta > 0) await this.assertStockable(ctx, dto.variantId);
     else await this.getRowOrFail(ctx, dto.variantId);
     const label = dto.reasonCode.replace(/_/g, ' ').toLowerCase();
-    await this.dataSource.transaction((manager) =>
-      this.stock.adjust(manager, ctx.warehouseId, dto.variantId, dto.delta, {
-        reason: `Adjustment (${label})${dto.note ? `: ${dto.note}` : ''} by ${ctx.name}`,
-        actorAdminId: ctx.adminId,
-        changeType: InventoryChangeType.MANUAL_ADJUSTMENT,
-      }),
-    );
+    const reason = `Adjustment (${label})${dto.note ? `: ${dto.note}` : ''} by ${ctx.name}`;
+    await this.ops.run(key, 'wms.adjust', ctx.warehouseId, dto, async (manager) => {
+      if (dto.reasonCode === 'DAMAGED' && dto.delta < 0) {
+        await this.stock.markDamaged(manager, ctx.warehouseId, dto.variantId, -dto.delta, { reason, actorAdminId: ctx.adminId });
+      } else {
+        await this.stock.adjust(manager, ctx.warehouseId, dto.variantId, dto.delta, {
+          reason,
+          actorAdminId: ctx.adminId,
+          changeType: InventoryChangeType.MANUAL_ADJUSTMENT,
+        });
+      }
+      return true;
+    });
     return this.getRow(ctx, dto.variantId);
   }
 
   /** Cycle count: set on-hand to what is physically on the shelf. */
-  async count(ctx: WmsContext, dto: CycleCountDto) {
+  async count(ctx: WmsContext, dto: CycleCountDto, key?: string) {
     const row = await this.getRowOrFail(ctx, dto.variantId);
     if (dto.countedQty < row.reservedQty) {
       throw new BadRequestException(
@@ -125,12 +139,64 @@ export class WmsInventoryService {
           'saved until those orders are cancelled or the missing units are found',
       );
     }
-    await this.dataSource.transaction((manager) =>
-      this.stock.setStock(manager, ctx.warehouseId, dto.variantId, dto.countedQty, {
+    await this.ops.run(key, 'wms.count', ctx.warehouseId, dto, async (manager) => {
+      await this.stock.setStock(manager, ctx.warehouseId, dto.variantId, dto.countedQty, {
         reason: `Cycle count ${row.stockQty} -> ${dto.countedQty}${dto.note ? `: ${dto.note}` : ''} by ${ctx.name}`,
         actorAdminId: ctx.adminId,
-      }),
-    );
+      });
+      return true;
+    });
+    return this.getRow(ctx, dto.variantId);
+  }
+
+  // ------------------------------------------------------------ damaged and quarantined stock (FR-INV-001)
+
+  /** Sellable → damaged. */
+  async markDamaged(ctx: WmsContext, dto: BucketMoveDto, key?: string) {
+    return this.bucketOp(ctx, dto, key, 'wms.damage', (m, reason) =>
+      this.stock.markDamaged(m, ctx.warehouseId, dto.variantId, dto.quantity, { reason, actorAdminId: ctx.adminId }), 'Marked damaged');
+  }
+
+  /** Sellable → quarantine (hold for inspection). */
+  async quarantine(ctx: WmsContext, dto: BucketMoveDto, key?: string) {
+    return this.bucketOp(ctx, dto, key, 'wms.quarantine', (m, reason) =>
+      this.stock.quarantine(m, ctx.warehouseId, dto.variantId, dto.quantity, { reason, actorAdminId: ctx.adminId }), 'Quarantined');
+  }
+
+  /** Damaged units leave the warehouse. */
+  async writeOff(ctx: WmsContext, dto: BucketMoveDto, key?: string) {
+    return this.bucketOp(ctx, dto, key, 'wms.write-off', (m, reason) =>
+      this.stock.writeOffDamaged(m, ctx.warehouseId, dto.variantId, dto.quantity, { reason, actorAdminId: ctx.adminId }), 'Written off');
+  }
+
+  /** Return inspection: quarantined units are restocked or moved to damaged. */
+  async inspect(ctx: WmsContext, dto: InspectStockDto, key?: string) {
+    if (dto.restockQty + dto.damagedQty === 0) throw new BadRequestException('Enter the units inspected');
+    await this.getRowOrFail(ctx, dto.variantId);
+    const reason = `Inspected${dto.note ? `: ${dto.note}` : ''} by ${ctx.name}`;
+    await this.ops.run(key, 'wms.inspect', ctx.warehouseId, dto, async (m) => {
+      const c = { reason, actorAdminId: ctx.adminId };
+      if (dto.restockQty) await this.stock.releaseQuarantine(m, ctx.warehouseId, dto.variantId, dto.restockQty, 'SELLABLE', c);
+      if (dto.damagedQty) await this.stock.releaseQuarantine(m, ctx.warehouseId, dto.variantId, dto.damagedQty, 'DAMAGED', c);
+      return true;
+    });
+    return this.getRow(ctx, dto.variantId);
+  }
+
+  private async bucketOp(
+    ctx: WmsContext,
+    dto: BucketMoveDto,
+    key: string | undefined,
+    op: string,
+    fn: (m: import('typeorm').EntityManager, reason: string) => Promise<unknown>,
+    label: string,
+  ) {
+    await this.getRowOrFail(ctx, dto.variantId);
+    const reason = `${label}${dto.note ? `: ${dto.note}` : ''} by ${ctx.name}`;
+    await this.ops.run(key, op, ctx.warehouseId, dto, async (m) => {
+      await fn(m, reason);
+      return true;
+    });
     return this.getRow(ctx, dto.variantId);
   }
 
@@ -160,6 +226,7 @@ export class WmsInventoryService {
     );
     const rows: Array<Record<string, unknown>> = await this.dataSource.query(
       `SELECT l.id, l.variant_id, l.change_type, l.delta, l.previous_stock, l.new_stock, l.reason, l.created_at,
+              l.reserved_delta, l.damaged_delta, l.quarantined_delta, l.in_transit_delta, l.reference_type, l.reference_id,
               v.sku, p.title, a.name AS actor_name
          FROM inventory_logs l
          JOIN product_variants v ON v.id = l.variant_id
@@ -181,6 +248,12 @@ export class WmsInventoryService {
         productTitle: r.title,
         changeType: r.change_type,
         delta: Number(r.delta),
+        reservedDelta: Number(r.reserved_delta ?? 0),
+        damagedDelta: Number(r.damaged_delta ?? 0),
+        quarantinedDelta: Number(r.quarantined_delta ?? 0),
+        inTransitDelta: Number(r.in_transit_delta ?? 0),
+        referenceType: r.reference_type ?? null,
+        referenceId: r.reference_id ?? null,
         previousStock: Number(r.previous_stock),
         newStock: Number(r.new_stock),
         reason: r.reason,
@@ -196,6 +269,7 @@ export class WmsInventoryService {
     const rows: Array<Record<string, unknown>> = await this.dataSource.query(
       `SELECT inv.id, inv.variant_id, inv.product_id, inv.stock_qty, inv.reserved_qty, inv.shelf_location,
               inv.reorder_level, inv.updated_at, v.sku, v.attributes, v.is_active AS variant_active,
+              inv.damaged_qty, inv.quarantined_qty, inv.in_transit_qty,
               p.title, p.status AS product_status, NULL AS image_url
          FROM warehouse_inventory inv
          JOIN product_variants v ON v.id = inv.variant_id
@@ -251,6 +325,9 @@ export class WmsInventoryService {
       stockQty,
       reservedQty,
       availableQty: available,
+      damagedQty: Number(r.damaged_qty ?? 0),
+      quarantinedQty: Number(r.quarantined_qty ?? 0),
+      inTransitQty: Number(r.in_transit_qty ?? 0),
       shelfLocation: (r.shelf_location as string | null) ?? null,
       reorderLevel,
       health: r.id == null ? 'NONE' : available <= 0 ? 'OUT' : reorderLevel != null && available <= reorderLevel ? 'LOW' : 'OK',

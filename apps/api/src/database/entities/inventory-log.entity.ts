@@ -29,8 +29,29 @@ export class InventoryLog {
   @Column({ name: 'change_type', type: 'enum', enum: InventoryChangeType })
   changeType: InventoryChangeType;
 
+  /** Change of stock_qty (sellable on-hand, reserved included). */
   @Column({ type: 'int' })
   delta: number;
+
+  /** Changes of the other buckets in the same movement. Summed per row they equal the row's quantities. */
+  @Column({ name: 'reserved_delta', type: 'int', default: 0 })
+  reservedDelta: number;
+
+  @Column({ name: 'damaged_delta', type: 'int', default: 0 })
+  damagedDelta: number;
+
+  @Column({ name: 'quarantined_delta', type: 'int', default: 0 })
+  quarantinedDelta: number;
+
+  @Column({ name: 'in_transit_delta', type: 'int', default: 0 })
+  inTransitDelta: number;
+
+  /** What caused the movement, e.g. order, shipment, transfer, operation. */
+  @Column({ name: 'reference_type', type: 'varchar', length: 30, nullable: true })
+  referenceType: string | null;
+
+  @Column({ name: 'reference_id', type: 'varchar', length: 120, nullable: true })
+  referenceId: string | null;
 
   @Column({ name: 'previous_stock', type: 'int' })
   previousStock: number;

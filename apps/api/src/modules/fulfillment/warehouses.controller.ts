@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CentralAdminOnly } from '../../common/decorators/roles.decorator';
-import { CreateWarehouseDto, UpdateWarehouseDto } from './dto/fulfillment.dto';
+import { CreateWarehouseDto, UpdateWarehouseDto, WarehouseHolidayDto } from './dto/fulfillment.dto';
 import { WarehousesService } from './warehouses.service';
 
 @ApiTags('Admin Warehouses')
@@ -14,6 +14,28 @@ export class WarehousesController {
   @ApiOperation({ summary: 'List warehouses with SKU / stock / reserved totals' })
   findAll() {
     return this.warehousesService.findAll();
+  }
+
+  @Get(':id/holidays')
+  @ApiOperation({ summary: 'Holidays and closures of one warehouse' })
+  holidays(@Param('id', ParseUUIDPipe) id: string) {
+    return this.warehousesService.listHolidays(id);
+  }
+
+  @Post(':id/holidays')
+  addHoliday(@Param('id', ParseUUIDPipe) id: string, @Body() dto: WarehouseHolidayDto) {
+    return this.warehousesService.addHoliday(id, dto);
+  }
+
+  @Delete(':id/holidays/:holidayId')
+  removeHoliday(@Param('id', ParseUUIDPipe) id: string, @Param('holidayId', ParseUUIDPipe) holidayId: string) {
+    return this.warehousesService.removeHoliday(id, holidayId);
+  }
+
+  @Get(':id/calendar')
+  @ApiOperation({ summary: 'When an order placed now starts processing and is ready for dispatch' })
+  calendar(@Param('id', ParseUUIDPipe) id: string, @Query('at') at?: string) {
+    return this.warehousesService.calendarPreview(id, at);
   }
 
   @Get(':id')

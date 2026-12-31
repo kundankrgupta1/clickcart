@@ -63,6 +63,24 @@ export enum InventoryChangeType {
   ORDER_FULFILLED = 'ORDER_FULFILLED',
   ORDER_CANCELLED = 'ORDER_CANCELLED',
   MANUAL_ADJUSTMENT = 'MANUAL_ADJUSTMENT',
+  /** Ledger starting point: the quantities held when movement tracking per bucket began. */
+  OPENING_BALANCE = 'OPENING_BALANCE',
+  /** Sellable → damaged. */
+  MARKED_DAMAGED = 'MARKED_DAMAGED',
+  /** Sellable → quarantined (held for inspection). */
+  QUARANTINED = 'QUARANTINED',
+  /** Quarantined → sellable or damaged after inspection. */
+  QUARANTINE_RELEASED = 'QUARANTINE_RELEASED',
+  /** Damaged units removed from the warehouse (disposed, returned to vendor). */
+  WRITTEN_OFF = 'WRITTEN_OFF',
+  /** Courier return arrived; held in quarantine until inspected. */
+  RETURN_RECEIVED = 'RETURN_RECEIVED',
+  TRANSFER_RESERVED = 'TRANSFER_RESERVED',
+  TRANSFER_RELEASED = 'TRANSFER_RELEASED',
+  TRANSFER_OUT = 'TRANSFER_OUT',
+  TRANSFER_IN = 'TRANSFER_IN',
+  /** Units dispatched on a transfer that never arrived. */
+  TRANSFER_DISCREPANCY = 'TRANSFER_DISCREPANCY',
 }
 
 /** Lifecycle of a warehouse sub-shipment (order_shipments.shipment_status). */

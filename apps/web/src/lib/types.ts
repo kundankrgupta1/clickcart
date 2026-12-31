@@ -455,7 +455,25 @@ export interface Warehouse {
   isActive: boolean;
   gstRegistrationId?: string | null;
   supportedCategories: string[];
-  stats?: { skuCount: number; stockQty: number; reservedQty: number };
+  /** Two-digit GST state code; null when the state name is not recognised. */
+  stateCode?: string | null;
+  /** Calendar, Indian time (HH:MM:SS). */
+  opensAt?: string;
+  closesAt?: string;
+  orderCutoff?: string;
+  /** 1 = Monday … 7 = Sunday. */
+  workingDays?: number[];
+  prepDays?: number;
+  dailyCapacity?: number | null;
+  logisticsProviders?: string[];
+  stats?: {
+    skuCount: number;
+    stockQty: number;
+    reservedQty: number;
+    damagedQty?: number;
+    quarantinedQty?: number;
+    inTransitQty?: number;
+  };
 }
 
 export interface OrderShipment {

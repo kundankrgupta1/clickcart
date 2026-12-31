@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FulfillmentModule } from '../fulfillment/fulfillment.module';
 import { OrdersModule } from '../orders/orders.module';
+import { StockTransfersModule } from '../stock-transfers/stock-transfers.module';
 import { WmsAccessGuard } from './wms-access.guard';
 import { WmsAdminController } from './wms-admin.controller';
 import { WmsController } from './wms.controller';
@@ -10,7 +11,7 @@ import { WmsStaffService } from './wms-staff.service';
 
 /** Per-warehouse operations (receiving → stock → pick → pack → dispatch) and staff. */
 @Module({
-  imports: [FulfillmentModule, OrdersModule],
+  imports: [FulfillmentModule, OrdersModule, StockTransfersModule],
   controllers: [WmsController, WmsAdminController],
   providers: [WmsAccessGuard, WmsFulfilmentService, WmsInventoryService, WmsStaffService],
 })

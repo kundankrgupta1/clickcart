@@ -4,7 +4,7 @@ import React, { useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Boxes, ClipboardList, History, LayoutDashboard, PackageCheck, Users, Warehouse } from 'lucide-react';
+import { ArrowLeftRight, Boxes, ClipboardList, History, LayoutDashboard, PackageCheck, Users, Warehouse } from 'lucide-react';
 import { useWmsAuth } from '@/context/AuthContext';
 import { ROLE_LABEL, can } from '@/lib/format';
 import type { StaffRole } from '@/lib/types';
@@ -17,6 +17,7 @@ const NAV: Array<{ href: string; label: string; icon: typeof Boxes; roles?: Staf
   { href: '/picklist', label: 'Pick List', icon: ClipboardList, roles: ['PICKER'] },
   { href: '/inventory', label: 'Inventory', icon: Boxes },
   { href: '/inventory/logs', label: 'Stock Movements', icon: History, roles: ['INVENTORY'] },
+  { href: '/transfers', label: 'Transfers', icon: ArrowLeftRight, roles: ['INVENTORY', 'DISPATCHER'] },
   { href: '/staff', label: 'Staff', icon: Users, roles: ['MANAGER'] },
 ];
 

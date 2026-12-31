@@ -361,6 +361,13 @@ export interface WarehouseInput {
   priority?: number;
   isActive?: boolean;
   supportedCategories?: string[];
+  opensAt?: string;
+  closesAt?: string;
+  orderCutoff?: string;
+  workingDays?: number[];
+  prepDays?: number;
+  dailyCapacity?: number | null;
+  logisticsProviders?: string[];
 }
 
 export interface WarehouseStockRow {
@@ -376,6 +383,9 @@ export interface WarehouseStockRow {
   stockQty: number;
   reservedQty: number;
   availableQty: number;
+  damagedQty?: number;
+  quarantinedQty?: number;
+  inTransitQty?: number;
   shelfLocation: string | null;
   updatedAt: string;
 }
@@ -891,3 +901,143 @@ export const updatePromotion = (id: string, body: PromotionInput, token?: string
   apiFetch<PromotionView>(`/api/v1/admin/promotions/${id}`, json('PUT', body), token);
 export const deletePromotion = (id: string, token?: string | null) => apiFetch<{ deleted: boolean }>(`/api/v1/admin/promotions/${id}`, { method: 'DELETE' }, token);
 
+// ---------------------------------------------------------------- Phase 4: calendar, transfers, reconciliation
+
+export interface WarehouseHoliday {
+  id: string;
+  warehouseId: string;
+  date: string;
+  reason: string;
+}
+
+export const fetchWarehouseHolidays = (warehouseId: string, token?: string | null) =>
+  apiFetch<WarehouseHoliday[]>(`/api/v1/admin/warehouses/${warehouseId}/holidays`, {}, token);
+export const addWarehouseHoliday = (warehouseId: string, body: { date: string; reason: string }, token?: string | null) =>
+  apiFetch<WarehouseHoliday>(`/api/v1/admin/warehouses/${warehouseId}/holidays`, json('POST', body), token);
+export const removeWarehouseHoliday = (warehouseId: string, holidayId: string, token?: string | null) =>
+  apiFetch<{ deleted: boolean }>(`/api/v1/admin/warehouses/${warehouseId}/holidays/${holidayId}`, { method: 'DELETE' }, token);
+export const fetchWarehouseCalendar = (warehouseId: string, token?: string | null) =>
+  apiFetch<{ at: string; indiaDate: string; processingStartDate: string | null; dispatchReadyDate: string | null }>(
+    `/api/v1/admin/warehouses/${warehouseId}/calendar`,
+    {},
+    token,
+  );
+
+export type StockTransferStatus =
+  | 'REQUESTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELLED'
+  | 'IN_TRANSIT'
+  | 'PARTIALLY_RECEIVED'
+  | 'RECEIVED'
+  | 'CLOSED';
+export type TransferTaxTreatment = 'SAME_REGISTRATION' | 'DISTINCT_REGISTRATIONS' | 'NOT_DETERMINED';
+export type TransferDocumentType = 'DELIVERY_CHALLAN' | 'TAX_INVOICE';
+
+export interface StockTransferSummary {
+  id: string;
+  transferNumber: string;
+  status: StockTransferStatus;
+  reason: string | null;
+  sourceWarehouse: { id: string; code: string; name: string } | null;
+  destinationWarehouse: { id: string; code: string; name: string } | null;
+  itemCount?: number;
+  taxTreatment: TransferTaxTreatment | null;
+  documentType: TransferDocumentType | null;
+  documentNumber: string | null;
+  ewayBillNumber: string | null;
+  taxAcknowledgedBy: string | null;
+  carrierName: string | null;
+  carrierReference: string | null;
+  declaredValueCents: number | null;
+  hasDiscrepancy: boolean;
+  createdAt: string;
+  approvedAt: string | null;
+  dispatchedAt: string | null;
+  receivedAt: string | null;
+  closedAt: string | null;
+}
+
+export interface StockTransferItemView {
+  id: string;
+  variantId: string;
+  sku: string;
+  title: string;
+  attributes: Record<string, string>;
+  requestedQty: number;
+  dispatchedQty: number;
+  receivedQty: number;
+  damagedQty: number;
+  shortQty: number;
+  outstandingQty: number;
+  unitValueCents: number | null;
+  sourceAvailableQty: number;
+}
+
+export interface StockTransferDetail extends StockTransferSummary {
+  sourceGstin: string | null;
+  destinationGstin: string | null;
+  currentTaxTreatment: TransferTaxTreatment;
+  items: StockTransferItemView[];
+  events: Array<{ id: string; event: string; actorName: string | null; note: string | null; details: Record<string, unknown> | null; createdAt: string }>;
+}
+
+export interface DispatchTransferInput {
+  items?: Array<{ variantId: string; quantity: number }>;
+  documentType: TransferDocumentType;
+  documentNumber: string;
+  ewayBillNumber?: string;
+  carrierName?: string;
+  carrierReference?: string;
+  acknowledgeTaxNotDetermined?: boolean;
+}
+
+/** A fresh key per user action; resending the same action (e.g. after a network error) reuses it. */
+export const newIdempotencyKey = () =>
+  `adm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const keyed = (method: string, body: unknown, key?: string) => ({
+  method,
+  body: JSON.stringify(body),
+  headers: key ? { 'Idempotency-Key': key } : undefined,
+});
+const tPath = (id = '') => `/api/v1/admin/stock-transfers${id ? `/${id}` : ''}`;
+
+export const fetchStockTransfers = (q: { status?: string; warehouseId?: string; limit?: number; offset?: number }, token?: string | null) => {
+  const p = new URLSearchParams();
+  Object.entries(q).forEach(([k, v]) => v !== undefined && v !== '' && p.set(k, String(v)));
+  return apiFetch<{ total: number; items: StockTransferSummary[] }>(`${tPath()}?${p}`, {}, token);
+};
+export const fetchStockTransfer = (id: string, token?: string | null) => apiFetch<StockTransferDetail>(tPath(id), {}, token);
+export const createStockTransfer = (
+  body: { sourceWarehouseId: string; destinationWarehouseId: string; reason?: string; items: Array<{ variantId: string; quantity: number; unitValueCents?: number }> },
+  key: string,
+  token?: string | null,
+) => apiFetch<StockTransferDetail>(tPath(), keyed('POST', body, key), token);
+export const stockTransferAction = (
+  id: string,
+  action: 'approve' | 'reject' | 'cancel' | 'close',
+  body: { note?: string },
+  key: string,
+  token?: string | null,
+) => apiFetch<StockTransferDetail>(`${tPath(id)}/${action}`, keyed('POST', body, key), token);
+export const dispatchStockTransfer = (id: string, body: DispatchTransferInput, key: string, token?: string | null) =>
+  apiFetch<StockTransferDetail>(`${tPath(id)}/dispatch`, keyed('POST', body, key), token);
+export const receiveStockTransfer = (
+  id: string,
+  body: { items: Array<{ variantId: string; receivedQty: number; damagedQty: number }>; note?: string },
+  key: string,
+  token?: string | null,
+) => apiFetch<StockTransferDetail>(`${tPath(id)}/receive`, keyed('POST', body, key), token);
+
+export interface ReconciliationReport {
+  checkedAt: string;
+  rowsChecked: number;
+  balanced: boolean;
+  mismatchCount: number;
+  mismatches: Array<{ warehouseCode: string; sku: string; diffs: Record<string, { held: number; ledger: number }> }>;
+  variantMismatches: Array<{ sku: string; variantStock: number; variantReserved: number; warehouseStock: number; warehouseReserved: number }>;
+  legacyMovementsWithoutWarehouse: number;
+}
+export const fetchReconciliation = (token?: string | null) =>
+  apiFetch<ReconciliationReport>('/api/v1/admin/inventory/reconciliation', {}, token);

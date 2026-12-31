@@ -33,3 +33,6 @@ export * from './storefront-section.entity';
 export * from './gst-registration.entity';
 export * from './tax-rule.entity';
 export * from './promotion.entity';
+export * from './warehouse-holiday.entity';
+export * from './stock-transfer.entity';
+export * from './stock-operation.entity';

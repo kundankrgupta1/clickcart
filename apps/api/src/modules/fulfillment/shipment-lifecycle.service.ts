@@ -7,7 +7,7 @@ import {
   ShipmentStatus,
   ShipmentTrackingEvent,
 } from '../../database/entities';
-import { WarehouseStockService } from './warehouse-stock.service';
+import { StockMovementContext, WarehouseStockService } from './warehouse-stock.service';
 
 /** Forward-only progression of a parcel. RTO / CANCELLED are terminal side-exits. */
 const SHIPMENT_STAGE: Record<ShipmentStatus, number> = {
@@ -212,9 +212,10 @@ export class ShipmentLifecycleService {
     s: OrderShipment,
     next: ShipmentStatus,
     source: ShipmentTrackingEvent['source'],
-    ctx: { reason: string; actorAdminId?: string | null },
+    ctx: StockMovementContext,
     detail: { location?: string; note?: string; at?: string; actorName?: string } = {},
   ) {
+    ctx = { ...ctx, referenceType: 'shipment', referenceId: s.id };
     const dispatched = SHIPMENT_STAGE[next] >= SHIPMENT_STAGE[ShipmentStatus.PICKED_UP] && SHIPMENT_STAGE[next] < 99;
 
     if (dispatched && s.inventoryState === ShipmentInventoryState.RESERVED) {
@@ -235,9 +236,11 @@ export class ShipmentLifecycleService {
       } else if (next === ShipmentStatus.RTO && s.inventoryState === ShipmentInventoryState.COMMITTED) {
         for (const item of s.items) {
           if (item.variantId && item.warehouseId) {
-            await this.stock.returnToStock(manager, item.warehouseId, item.variantId, item.quantity, {
+            await this.stock.receiveReturn(manager, item.warehouseId, item.variantId, item.quantity, {
               ...ctx,
-              reason: `${ctx.reason} RTO returned`,
+              reason: `${ctx.reason} RTO returned, held for inspection`,
+              referenceType: 'shipment',
+              referenceId: s.id,
             });
           }
         }

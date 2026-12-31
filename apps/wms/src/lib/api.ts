@@ -5,6 +5,8 @@ import type {
   PicklistLine,
   ShipmentDetail,
   ShipmentListItem,
+  TransferDetail,
+  TransferSummary,
   StaffMember,
   StaffProfile,
   StaffRole,
@@ -32,7 +34,10 @@ interface Envelope<T> {
 }
 
 async function call<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init.headers as Record<string, string> | undefined) ?? {}),
+  };
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
@@ -124,6 +129,51 @@ export const adjustStock = (
 
 export const countStock = (token: string, body: { variantId: string; countedQty: number; note?: string }) =>
   call<StockRow>('/api/v1/wms/inventory/count', token, post(body));
+
+/** One key per user action: a retry of the same action is applied once by the server. */
+export const newKey = () => `wms-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const keyed = (body: unknown, key?: string): RequestInit => ({
+  method: 'POST',
+  body: JSON.stringify(body),
+  headers: key ? { 'Idempotency-Key': key } : undefined,
+});
+type BucketBody = { variantId: string; quantity: number; note?: string };
+
+export const markDamaged = (token: string, body: BucketBody, key?: string) =>
+  call<StockRow>('/api/v1/wms/inventory/damage', token, keyed(body, key));
+export const quarantineStock = (token: string, body: BucketBody, key?: string) =>
+  call<StockRow>('/api/v1/wms/inventory/quarantine', token, keyed(body, key));
+export const writeOffDamaged = (token: string, body: BucketBody, key?: string) =>
+  call<StockRow>('/api/v1/wms/inventory/write-off', token, keyed(body, key));
+export const inspectStock = (
+  token: string,
+  body: { variantId: string; restockQty: number; damagedQty: number; note?: string },
+  key?: string,
+) => call<StockRow>('/api/v1/wms/inventory/inspect', token, keyed(body, key));
+
+export const fetchTransfers = (token: string, params: { status?: string; limit?: number; offset?: number }) =>
+  call<Paged<TransferSummary>>(`/api/v1/wms/transfers${qs(params)}`, token);
+export const fetchTransfer = (token: string, id: string) => call<TransferDetail>(`/api/v1/wms/transfers/${id}`, token);
+export const dispatchTransfer = (
+  token: string,
+  id: string,
+  body: {
+    items: Array<{ variantId: string; quantity: number }>;
+    documentType: 'DELIVERY_CHALLAN' | 'TAX_INVOICE';
+    documentNumber: string;
+    ewayBillNumber?: string;
+    carrierName?: string;
+    carrierReference?: string;
+    acknowledgeTaxNotDetermined?: boolean;
+  },
+  key: string,
+) => call<TransferDetail>(`/api/v1/wms/transfers/${id}/dispatch`, token, keyed(body, key));
+export const receiveTransfer = (
+  token: string,
+  id: string,
+  body: { items: Array<{ variantId: string; receivedQty: number; damagedQty: number }>; note?: string },
+  key: string,
+) => call<TransferDetail>(`/api/v1/wms/transfers/${id}/receive`, token, keyed(body, key));
 
 export const updateStockRow = (
   token: string,

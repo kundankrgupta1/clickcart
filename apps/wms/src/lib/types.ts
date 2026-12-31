@@ -163,6 +163,12 @@ export interface StockRow {
   stockQty: number;
   reservedQty: number;
   availableQty: number;
+  /** On site but not sellable. */
+  damagedQty: number;
+  /** On site, held for inspection (e.g. courier returns). */
+  quarantinedQty: number;
+  /** On its way here on a stock transfer. */
+  inTransitQty: number;
   shelfLocation: string | null;
   reorderLevel: number | null;
   health: 'OK' | 'LOW' | 'OUT' | 'NONE';
@@ -208,4 +214,39 @@ export interface StaffProfile {
   isActive: boolean;
   lastLoginAt: string | null;
   createdAt: string;
+}
+
+export type TransferStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'IN_TRANSIT' | 'PARTIALLY_RECEIVED' | 'RECEIVED' | 'CLOSED';
+export type TransferTaxTreatment = 'SAME_REGISTRATION' | 'DISTINCT_REGISTRATIONS' | 'NOT_DETERMINED';
+
+export interface TransferSummary {
+  id: string;
+  transferNumber: string;
+  status: TransferStatus;
+  reason: string | null;
+  sourceWarehouse: { id: string; code: string; name: string } | null;
+  destinationWarehouse: { id: string; code: string; name: string } | null;
+  itemCount?: number;
+  documentType: 'DELIVERY_CHALLAN' | 'TAX_INVOICE' | null;
+  documentNumber: string | null;
+  ewayBillNumber: string | null;
+  hasDiscrepancy: boolean;
+  createdAt: string;
+  dispatchedAt: string | null;
+}
+
+export interface TransferDetail extends TransferSummary {
+  currentTaxTreatment: TransferTaxTreatment;
+  items: Array<{
+    id: string;
+    variantId: string;
+    sku: string;
+    title: string;
+    requestedQty: number;
+    dispatchedQty: number;
+    receivedQty: number;
+    damagedQty: number;
+    shortQty: number;
+    outstandingQty: number;
+  }>;
 }

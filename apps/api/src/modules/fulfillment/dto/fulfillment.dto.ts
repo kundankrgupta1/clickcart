@@ -153,9 +153,69 @@ export class CreateWarehouseDto {
   @IsArray()
   @IsUUID('all', { each: true })
   supportedCategories?: string[];
+
+  // ----- calendar (Indian time)
+  @ApiPropertyOptional({ example: '09:00' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, { message: 'opensAt must be a time such as 09:00' })
+  opensAt?: string;
+
+  @ApiPropertyOptional({ example: '19:00' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, { message: 'closesAt must be a time such as 19:00' })
+  closesAt?: string;
+
+  @ApiPropertyOptional({ example: '14:00', description: 'Orders by this time on a working day start processing that day' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, { message: 'orderCutoff must be a time such as 14:00' })
+  orderCutoff?: string;
+
+  @ApiPropertyOptional({ type: [Number], example: [1, 2, 3, 4, 5, 6], description: '1 = Monday … 7 = Sunday' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(7, { each: true })
+  workingDays?: number[];
+
+  @ApiPropertyOptional({ example: 1, description: 'Working days from processing start to courier hand-over' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(30)
+  prepDays?: number;
+
+  @ApiPropertyOptional({ description: 'Shipments per day; empty = not limited' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1000000)
+  dailyCapacity?: number | null;
+
+  @ApiPropertyOptional({ type: [String], description: 'Logistics provider codes; empty = any configured provider' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @Matches(/^[a-z0-9_-]{2,40}$/, { each: true, message: 'provider codes are lower-case letters, digits, - or _' })
+  logisticsProviders?: string[];
 }
 
 export class UpdateWarehouseDto extends PartialType(CreateWarehouseDto) {}
+
+export class WarehouseHolidayDto {
+  @ApiProperty({ example: '2027-01-26' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date must be YYYY-MM-DD' })
+  date: string;
+
+  @ApiProperty({ example: 'Republic Day' })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  reason: string;
+}
 
 // ------------------------------------------------------------------ admin warehouse stock
 
