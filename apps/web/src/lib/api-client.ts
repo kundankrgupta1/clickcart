@@ -245,6 +245,9 @@ export async function createCheckoutOrder(
     guestToken?: string;
     items: Array<{ variantId: string; quantity: number }>;
     couponCode?: string;
+    /** FR-INVC-001: a business buyer's GSTIN and registered name, for a B2B tax invoice. */
+    buyerGstin?: string;
+    buyerBusinessName?: string;
     /** Total the customer reviewed; the order is refused (409) if the server total differs. */
     expectedTotalCents?: number;
   },
@@ -338,6 +341,29 @@ export async function mergeWishlistGuest(guestToken: string, token: string): Pro
     },
     token,
   );
+}
+
+/** FR-INVC-001: the tax invoices of one of the signed-in customer's orders (one per dispatched package). */
+export const fetchMyOrderInvoices = (orderNumber: string, token: string) =>
+  apiFetch<Array<{ id: string; invoiceNumber: string; invoiceDate: string; shipmentId: string; totalCents: number; status: string }>>(
+    `/api/v1/orders/my/${encodeURIComponent(orderNumber)}/invoices`,
+    {},
+    token,
+  );
+
+/** Downloads an invoice PDF with the customer's token (the link is not public). */
+export async function downloadMyInvoice(orderNumber: string, invoice: { id: string; invoiceNumber: string }, token: string) {
+  const res = await fetch(`${API_BASE_URL}/api/v1/orders/my/${encodeURIComponent(orderNumber)}/invoices/${invoice.id}/pdf?download=1`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error('Could not download the invoice. Please try again.');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${invoice.invoiceNumber.replace(/\//g, '-')}.pdf`;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 // -------------------- CUSTOMER PROFILE APIs --------------------

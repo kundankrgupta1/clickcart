@@ -9,7 +9,7 @@ import {
   PackageCheck,
   Truck,
 } from 'lucide-react';
-import { fetchMyOrder, trackOrderByNumber } from '@/lib/api-client';
+import { downloadMyInvoice, fetchMyOrder, fetchMyOrderInvoices, trackOrderByNumber } from '@/lib/api-client';
 import { Order, OrderStatus, PublicOrderTracking } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
 import { Badge, Card, Skeleton } from '@/components/ui/primitives';
@@ -65,6 +65,8 @@ export function OrderTrackingClient({
   const { token } = useAuth();
   const [order, setOrder] = useState<Order | PublicOrderTracking | null>(initialOrder);
   const [checking, setChecking] = useState(!initialOrder);
+  const [invoices, setInvoices] = useState<Record<string, { id: string; invoiceNumber: string }>>({});
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
 
   // The public tracker has no personal details or prices; the signed-in owner gets the full order.
   useEffect(() => {
@@ -73,6 +75,10 @@ export function OrderTrackingClient({
       const mine = token ? await fetchMyOrder(orderNumber, token) : null;
       const next = mine ?? (initialOrder ? null : await trackOrderByNumber(orderNumber));
       if (!cancelled && (mine || next)) setOrder(mine ?? next);
+      if (mine && token) {
+        const list = await fetchMyOrderInvoices(orderNumber, token).catch(() => []);
+        if (!cancelled) setInvoices(Object.fromEntries(list.map((i) => [i.shipmentId, { id: i.id, invoiceNumber: i.invoiceNumber }])));
+      }
       if (!cancelled) setChecking(false);
     })();
     return () => {
@@ -198,10 +204,23 @@ export function OrderTrackingClient({
                       )}
                     </p>
                   )}
+                  {invoices[s.id] && token && (
+                    <button
+                      type="button"
+                      className="mt-2 text-xs font-semibold text-brand-primary underline"
+                      onClick={() => {
+                        setInvoiceError(null);
+                        downloadMyInvoice(order.orderNumber, invoices[s.id], token).catch((e) => setInvoiceError(e instanceof Error ? e.message : String(e)));
+                      }}
+                    >
+                      Download tax invoice {invoices[s.id].invoiceNumber}
+                    </button>
+                  )}
                 </li>
               );
             })}
           </ol>
+          {invoiceError && <p className="mt-3 text-xs text-red-700">{invoiceError}</p>}
         </Card>
       )}
 

@@ -40,6 +40,10 @@ function CheckoutContent() {
   const [stateProvince, setStateProvince] = useState('');
   const [postalCode, setPostalCode] = useState(savedPincode ?? '');
   const [countryCode, setCountryCode] = useState('IN');
+  // FR-INVC-001: optional GSTIN for a business (B2B) tax invoice.
+  const [b2b, setB2b] = useState(false);
+  const [buyerGstin, setBuyerGstin] = useState('');
+  const [buyerBusinessName, setBuyerBusinessName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Order already placed (stock reserved) but not yet paid: "Pay" reopens payment for it.
@@ -117,6 +121,17 @@ function CheckoutContent() {
       setError('Remove the coupon that cannot be used, or enter another one.');
       return;
     }
+    if (!pending && b2b) {
+      const g = gstinProblem(buyerGstin);
+      if (g) {
+        setError(g);
+        return;
+      }
+      if (buyerBusinessName.trim().length < 2) {
+        setError('Enter the business name registered with this GSTIN.');
+        return;
+      }
+    }
     if (!pending && !stateKnown) {
       setError('Choose your state from the list.');
       return;
@@ -152,6 +167,7 @@ function CheckoutContent() {
             currency: 'INR',
             items: items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
             couponCode: quote?.coupon.status === 'APPLIED' ? quote.coupon.code : undefined,
+            ...(b2b ? { buyerGstin: buyerGstin.trim().toUpperCase(), buyerBusinessName: buyerBusinessName.trim() } : {}),
             // The server refuses the order if its total differs from what the customer reviewed.
             expectedTotalCents: quote?.totals.totalCents,
           },
@@ -385,6 +401,55 @@ function CheckoutContent() {
                 </select>
               </div>
             </div>
+
+            <div className="mt-5 rounded-lg border border-brand-border p-4">
+              <label className="flex items-center gap-2 text-sm font-semibold text-brand-ink">
+                <input type="checkbox" checked={b2b} disabled={!!pending} onChange={(e) => setB2b(e.target.checked)} />
+                I need a GST invoice for my business
+              </label>
+              <p className="mt-1 text-[11px] text-brand-muted">
+                Optional. Your GSTIN is printed on the tax invoice so your business can claim input tax credit. It cannot be added after
+                the order is placed.
+              </p>
+              {b2b && (
+                <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="chk-gstin" className="block text-xs font-semibold text-brand-muted">
+                      GSTIN *
+                    </label>
+                    <input
+                      id="chk-gstin"
+                      type="text"
+                      maxLength={15}
+                      value={buyerGstin}
+                      disabled={!!pending}
+                      aria-invalid={buyerGstin.length === 15 && !!gstinProblem(buyerGstin)}
+                      onChange={(e) => setBuyerGstin(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 15))}
+                      placeholder="22AAAAA0000A1Z5"
+                      className="mt-1 h-11 w-full rounded-lg border border-brand-border px-3 font-mono text-sm uppercase"
+                    />
+                    {buyerGstin.length === 15 && gstinProblem(buyerGstin) && (
+                      <p className="mt-1 text-[11px] text-red-700">{gstinProblem(buyerGstin)}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label htmlFor="chk-bizname" className="block text-xs font-semibold text-brand-muted">
+                      Registered business name *
+                    </label>
+                    <input
+                      id="chk-bizname"
+                      type="text"
+                      maxLength={200}
+                      value={buyerBusinessName}
+                      disabled={!!pending}
+                      onChange={(e) => setBuyerBusinessName(e.target.value)}
+                      autoComplete="organization"
+                      className="mt-1 h-11 w-full rounded-lg border border-brand-border px-3 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </Card>
 
           <Card className="p-6">
@@ -484,4 +549,17 @@ export default function CheckoutPage() {
       <CheckoutContent />
     </ProtectedRoute>
   );
+}
+
+/** Format and checksum of a GSTIN (the server checks the same). Returns a problem, or null when valid. */
+function gstinProblem(raw: string): string | null {
+  const g = raw.trim().toUpperCase();
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)) return 'A GSTIN has 15 characters: state code, PAN, entity number, Z and a check character.';
+  const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const v = chars.indexOf(g[i]) * (i % 2 ? 2 : 1);
+    sum += Math.floor(v / 36) + (v % 36);
+  }
+  return chars[(36 - (sum % 36)) % 36] === g[14] ? null : 'This GSTIN is not valid: please check it.';
 }

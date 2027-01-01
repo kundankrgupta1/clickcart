@@ -191,3 +191,33 @@ All run on this machine; none needs a browser.
 - **HTTP** on the dev servers: setup status shows registered; email-otp 409; forgot-password generic 200; reset with a bad token 400; `/login`, `/onboarding`, `/profile`, `/business-settings` return 200.
 - **Type checks.** API, admin and WMS clean.
 - **Not run:** a real Resend delivery; the screens in a browser.
+
+## Phase 7 invoices (2027-01-01)
+
+- **Unit.** invoice-rules spec, 20 tests:
+  - financial year and numbering, including the 16-character limit;
+  - slab, provisional and composite shipping rates;
+  - CGST/SGST versus IGST; amount in words; footer;
+  - e-invoice JSON and its problems; IRP response parsing.
+
+  Full API suite: 231/231.
+- **Integration** (`scratchpad/p7/phase7-integration.ts`, one rolled-back transaction): 45/45. It covers:
+  - only GOP-01 dispatchable; storefront and cart refuse non-GST stock;
+  - checkout GSTIN checks;
+  - a B2C Bihar invoice (KE series, CGST+SGST, total = paid, footer);
+  - idempotent issue; no gap after a failed transaction;
+  - a B2B Delhi invoice (IGST, IRN pending); e-invoice JSON; IRN recorded;
+  - IRN refused on a B2C invoice, a second IRN, and a duplicate IRN;
+  - provisional rate with a warning; DEL-01 dispatch blocked with the stock still reserved;
+  - customer and WMS scoping; signature checks; PDFs render; prefix lock; list filters;
+  - nothing left after rollback.
+- **HTTP** on the dev servers:
+  - new API routes return 401 without a token;
+  - admin `/invoices`, `/business-settings`, `/orders` and `/warehouses` and web `/checkout` return 200;
+  - storefront products report 0 stock (GOP-01 has none).
+- **Type checks.** API, admin, web and WMS clean, apart from stale `.next` type files for removed admin pages.
+- **Not run:**
+  - the screens in a browser;
+  - an upload to the real IRP;
+  - printing on paper;
+  - a review by a tax professional.

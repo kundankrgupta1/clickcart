@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, UseInterceptors } from '@nestjs/common';
+import { SellableStockInterceptor } from '../fulfillment/sellable-stock';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CentralAdminOnly } from '../../common/decorators/roles.decorator';
 import { CollectionsService } from './collections.service';
@@ -16,12 +17,14 @@ export class MerchandisingController {
   // ----- public -----
 
   @Get('storefront/pages/:slug')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'A landing page (home, a vertical key or a campaign) with only the sections that have content' })
   page(@Param('slug') slug: string, @Query('preview') preview?: string) {
     return this.storefront.publicPage(slug, preview);
   }
 
   @Get('collections/:slug')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'A live collection and its products' })
   collection(@Param('slug') slug: string, @Query('preview') preview?: string) {
     return this.collections.publicPage(slug, preview);

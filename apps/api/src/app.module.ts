@@ -20,6 +20,7 @@ import { HealthModule } from './modules/health/health.module';
 import { BusinessModule } from './modules/business/business.module';
 import { VerificationModule } from './modules/verification/verification.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { InvoicingModule } from './modules/invoicing/invoicing.module';
 import { MerchandisingModule } from './modules/merchandising/merchandising.module';
 import { TaxationModule } from './modules/taxation/taxation.module';
 import { PromotionsModule } from './modules/promotions/promotions.module';
@@ -37,6 +38,7 @@ import { ProductImportModule } from './modules/product-import/product-import.mod
     BusinessModule,
     VerificationModule,
     OnboardingModule,
+    InvoicingModule,
     MerchandisingModule,
     TaxationModule,
     PromotionsModule,

@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { SellableStockInterceptor } from '../fulfillment/sellable-stock';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ProductsService } from './products.service';
 import {
@@ -19,12 +20,14 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get('products')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'Search and filter active catalog products' })
   search(@Query() query: ProductQueryDto) {
     return this.productsService.search(query);
   }
 
   @Get('products/suggestions')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'Instant search autocomplete suggestions' })
   suggestions(@Query('q') q = '') {
     return this.productsService.suggestions(q);
@@ -37,6 +40,7 @@ export class ProductsController {
   }
 
   @Get('products/:slug')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'Get full product details (specs, variants, A+, reviews, Q&A)' })
   findBySlug(@Param('slug') slug: string) {
     return this.productsService.findBySlug(slug);

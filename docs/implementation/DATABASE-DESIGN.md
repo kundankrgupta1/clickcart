@@ -118,3 +118,20 @@ Migration `1798787686933-BusinessOnboarding` (applied after the backup `clickcar
   2. The installation is marked registered because a Super Admin already exists.
   3. The business profile is filled from the one GST registration (Khushbu Enterprises, GSTIN 10KAKPK7555Q1ZX, Gopalganj, Bihar).
 - **Down** drops everything added; mobiles stay in the +91 form.
+
+### Phase 7: invoices (2027-01-01)
+
+Migration `1798797255176-InvoicesPhase7` (applied after the backup `clickcart-2027-01-01T-before-phase7`). Additive only:
+
+- **New `invoices`.**
+  - Identity and links: invoice_number (unique, ≤16), financial_year, invoice_date, status, order_id, shipment_id (unique), warehouse_id, gst_registration_id.
+  - Snapshots (jsonb): seller, bill_to, ship_to; is_b2b, place_of_supply_code, intra_state, reverse_charge.
+  - Amounts: taxable, cgst, sgst, utgst, igst, cess and total cents; warnings.
+  - Order and courier: order_number, order_date, courier_name, awb_number.
+  - e-Invoice: irn_status, irn (unique), irn_ack_no, irn_ack_date, irn_signed_qr, irn_entered_by_admin_id, irn_entered_at.
+  - issued_by_admin_id, created_at.
+- **New `invoice_lines`**: line_no, kind (GOODS/SHIPPING), order_item_id, description, sku, hsn_code, quantity, unit price, discount, taxable, rate_bps, rate_basis (PRODUCT_SLAB/PROVISIONAL/COMPOSITE), tax components, total. Unique (invoice_id, line_no).
+- **New `document_series`**: (series, financial_year) → last_number, the gap-free counter.
+- **`business_settings`** gains invoice_prefix (default INV; backfilled KE), invoice_jurisdiction (backfilled from the registered city: Gopalganj), invoice_footer, e_invoicing_enabled (false), invoice_signature (bytea, not selected by default), its MIME type and update time.
+- **`orders`** gains buyer_gstin and buyer_business_name.
+- **Down** drops everything added.

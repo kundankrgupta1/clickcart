@@ -1314,3 +1314,149 @@ export const fetchBusinessProfile = (token?: string | null) =>
 
 export const updateBusinessProfile = (body: BusinessDetailsInput, token?: string | null) =>
   apiFetch<BusinessProfileView>('/api/v1/admin/business-profile', json('PUT', body), token);
+
+// ---- Invoices (FR-INVC-001) ----
+
+export type IrnStatus = 'NOT_APPLICABLE' | 'PENDING' | 'REGISTERED' | 'CANCELLED';
+
+export interface InvoiceParty {
+  name: string;
+  gstin: string | null;
+  line1: string;
+  line2: string | null;
+  city: string;
+  state: string;
+  stateCode: string | null;
+  pincode: string;
+  phone: string | null;
+}
+
+export interface InvoiceSummary {
+  id: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  status: 'ISSUED' | 'CANCELLED';
+  orderId: string;
+  orderNumber: string;
+  shipmentId: string;
+  isB2b: boolean;
+  billTo: InvoiceParty;
+  placeOfSupplyCode: string;
+  intraState: boolean;
+  taxableCents: number;
+  cgstCents: number;
+  sgstCents: number;
+  utgstCents: number;
+  igstCents: number;
+  totalCents: number;
+  warnings: string[];
+  irnStatus: IrnStatus;
+  irn: string | null;
+  irnAckNo: string | null;
+  awbNumber: string | null;
+  courierName: string | null;
+}
+
+export interface InvoiceListResult {
+  items: InvoiceSummary[];
+  total: number;
+  page: number;
+  limit: number;
+  totals: { taxableCents: number; cgstCents: number; sgstCents: number; igstCents: number; totalCents: number };
+}
+
+export interface InvoiceListQuery {
+  from?: string;
+  to?: string;
+  q?: string;
+  b2b?: 'true' | 'false';
+  irnStatus?: IrnStatus;
+  warnings?: 'true';
+  page?: number;
+}
+
+const qs = (q: Record<string, string | number | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v));
+  const str = p.toString();
+  return str ? `?${str}` : '';
+};
+
+export const fetchInvoices = (query: InvoiceListQuery, token?: string | null) =>
+  apiFetch<InvoiceListResult>(`/api/v1/admin/invoices${qs({ ...query })}`, {}, token);
+
+export const fetchOrderInvoices = (orderId: string, token?: string | null) =>
+  apiFetch<Pick<InvoiceSummary, 'id' | 'invoiceNumber' | 'invoiceDate' | 'shipmentId' | 'totalCents' | 'status' | 'irnStatus' | 'isB2b'>[]>(
+    `/api/v1/admin/orders/${orderId}/invoices`,
+    {},
+    token,
+  );
+
+export const fetchEInvoiceJson = (id: string, token?: string | null) =>
+  apiFetch<{ invoiceNumber: string; json: Record<string, unknown>; problems: string[] }>(`/api/v1/admin/invoices/${id}/e-invoice`, {}, token);
+
+export const recordInvoiceIrn = (
+  id: string,
+  body: { response?: string; irn?: string; ackNo?: string; ackDate?: string; signedQrCode?: string },
+  token?: string | null,
+) => apiFetch<InvoiceSummary>(`/api/v1/admin/invoices/${id}/irn`, json('PUT', body), token);
+
+/** Fetches a PDF with the admin token and opens it in a new tab (or downloads it). */
+export async function openAdminPdf(path: string, token: string | null | undefined, download?: string) {
+  const res = await fetch(`${API_BASE_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' });
+  if (!res.ok) {
+    const j = (await res.json().catch(() => ({}))) as { message?: string | string[] };
+    throw new Error(Array.isArray(j.message) ? j.message.join(', ') : j.message || `Could not load the PDF (${res.status})`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  if (download) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = download;
+    a.click();
+  } else {
+    window.open(url, '_blank', 'noopener');
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export interface InvoiceSettingsView {
+  invoicePrefix: string;
+  prefixLocked: boolean;
+  nextInvoiceNumber: string;
+  invoiceJurisdiction: string | null;
+  invoiceFooter: string | null;
+  eInvoicingEnabled: boolean;
+  signature: { mime: string; updatedAt: string | null } | null;
+  seller: { name: string | null; contactEmail: string | null; contactPhone: string | null; website: string | null };
+}
+
+export const fetchInvoiceSettings = (token?: string | null) => apiFetch<InvoiceSettingsView>('/api/v1/admin/invoice-settings', {}, token);
+
+export const updateInvoiceSettings = (
+  body: { invoicePrefix?: string; invoiceJurisdiction?: string | null; invoiceFooter?: string | null; eInvoicingEnabled?: boolean },
+  token?: string | null,
+) => apiFetch<InvoiceSettingsView>('/api/v1/admin/invoice-settings', json('PUT', body), token);
+
+export async function uploadInvoiceSignature(file: File, token?: string | null): Promise<InvoiceSettingsView> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch(`${API_BASE_URL}/api/v1/admin/invoice-settings/signature`, {
+    method: 'PUT',
+    body: form,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  const j = (await res.json().catch(() => ({}))) as { data?: InvoiceSettingsView; message?: string | string[] };
+  if (!res.ok) throw new Error(Array.isArray(j.message) ? j.message.join(', ') : j.message || 'Upload failed');
+  return j.data as InvoiceSettingsView;
+}
+
+export const removeInvoiceSignature = (token?: string | null) =>
+  apiFetch<InvoiceSettingsView>('/api/v1/admin/invoice-settings/signature', { method: 'DELETE' }, token);
+
+/** The stored signature as an object URL for a preview (admins only). */
+export async function fetchInvoiceSignatureUrl(token?: string | null): Promise<string | null> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/admin/invoice-settings/signature`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' });
+  if (!res.ok) return null;
+  return URL.createObjectURL(await res.blob());
+}

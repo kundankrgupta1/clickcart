@@ -76,6 +76,34 @@ export class BusinessSettings {
   @Column({ name: 'registered_by_admin_id', type: 'uuid', nullable: true })
   registeredByAdminId: string | null;
 
+  // ----- Invoices (FR-INVC-001)
+
+  /** Start of every invoice number: KE gives KE/26-27/00001. Fixed once an invoice uses it. */
+  @Column({ name: 'invoice_prefix', type: 'varchar', length: 6, default: 'INV' })
+  invoicePrefix: string;
+
+  /** Court named in the footer: "Subject to <jurisdiction> jurisdiction". */
+  @Column({ name: 'invoice_jurisdiction', type: 'varchar', length: 80, nullable: true })
+  invoiceJurisdiction: string | null;
+
+  /** Extra footer text (returns note etc.); the jurisdiction line is always added. */
+  @Column({ name: 'invoice_footer', type: 'varchar', length: 600, nullable: true })
+  invoiceFooter: string | null;
+
+  /** B2B invoices wait for an IRN from the e-invoice portal (IRP) when on. */
+  @Column({ name: 'e_invoicing_enabled', type: 'boolean', default: false })
+  eInvoicingEnabled: boolean;
+
+  /** Authorised signature or stamp (PNG/JPEG). Private: served only to admins and into PDFs. */
+  @Column({ name: 'invoice_signature', type: 'bytea', nullable: true, select: false })
+  invoiceSignature?: Buffer | null;
+
+  @Column({ name: 'invoice_signature_mime', type: 'varchar', length: 20, nullable: true })
+  invoiceSignatureMime: string | null;
+
+  @Column({ name: 'invoice_signature_updated_at', type: 'timestamptz', nullable: true })
+  invoiceSignatureUpdatedAt: Date | null;
+
   @Column({ name: 'updated_by_admin_id', type: 'uuid', nullable: true })
   updatedByAdminId: string | null;
 

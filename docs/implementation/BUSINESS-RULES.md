@@ -189,3 +189,15 @@ These are defaults chosen for Phase 4. The owner can change them.
 - **BR-AUTH-013 Sessions end on password change.** Changing or resetting a password sets `admins.password_changed_at`; every token issued before it is refused. Change-password returns a fresh token for the current tab. A "password changed" email is sent.
 - **BR-AUTH-014 Rate limits** (per API process, in memory): sign-in 30 per IP and 10 per email in 15 minutes; forgot-password 10 per IP an hour; code checks 30 per IP in 15 minutes; registration steps 10 per IP an hour.
 - **BR-AUTH-015 Email change** needs a code sent to the new address; the old address is told afterwards.
+
+## Tax invoices (FR-INVC-001) (2027-01-01)
+
+- BR-INVC-001: one tax invoice per parcel, issued when the parcel is dispatched, in the same transaction. No parcel leaves without an invoice, and an issued invoice is never edited. Corrections are made by credit note (Phase 8).
+- BR-INVC-002: the number is `<prefix>/<FY>/<5 digits>` (for example KE/26-27/00001). It is consecutive with no gaps within a financial year, restarts on 1 April (IST), and has at most 16 characters (GST rule 46). The prefix cannot change once the year has an invoice. Credit notes use `<prefix>/CN/<FY>/<3 digits>`.
+- BR-INVC-003 (owner decision, Option A): only a warehouse with an active Regular or Casual GST registration may dispatch. Stock in other warehouses is not offered for sale.
+- BR-INVC-004: the place of supply is the delivery state. If it equals the supplier's state, the tax is CGST + SGST (UTGST in a UT); otherwise IGST.
+- BR-INVC-005 (owner decision): a product without a GST slab does not block dispatch. It is invoiced at a provisional 18% with a warning, and the admin sets the slab on the product.
+- BR-INVC-006 (owner decision, to confirm with a CA): shipping is part of a composite supply, taxed at the rate (and HSN) of the highest-value item in the parcel.
+- BR-INVC-007: the invoice prints the trade name. The legal name is kept for the e-invoice. The signature image, if uploaded, is printed; otherwise "Computer-generated invoice; no signature required."
+- BR-INVC-008: a B2B invoice needs the buyer's GSTIN (valid checksum) and registered name, given at checkout. They cannot be added afterwards.
+- BR-INVC-009: with e-invoicing on, B2B invoices need an IRN. The IRN is obtained by the admin on the IRP portal and entered here. An IRN is 64 hex characters and is unique across invoices. An invoice with an IRN cannot get another one. B2C invoices never get one.

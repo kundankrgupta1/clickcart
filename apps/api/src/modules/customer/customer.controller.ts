@@ -7,7 +7,9 @@ import {
   Patch,
   Post,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { SellableStockInterceptor } from '../fulfillment/sellable-stock';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CustomerService } from './customer.service';
 import {
@@ -152,12 +154,14 @@ export class CustomerController {
   }
 
   @Get('buy-again')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'Buy Again suggestions derived strictly from customer last 3 orders' })
   getBuyAgain(@CurrentUser() user: AuthUserPayload) {
     return this.customerService.getBuyAgainSuggestions(user.sub);
   }
 
   @Get('activity')
+  @UseInterceptors(SellableStockInterceptor)
   @ApiOperation({ summary: 'Get most-visited products in customer recent activity' })
   getActivity(@CurrentUser() user: AuthUserPayload) {
     return this.customerService.getRecentActivities(user.sub);

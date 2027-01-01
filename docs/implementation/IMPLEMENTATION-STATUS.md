@@ -204,3 +204,27 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - **Rate limits are in memory**, per API process; they reset on restart and are not shared between processes.
 - **WMS has no self-service forgot password.**
 - **Screens not tried in a browser.** They compile and return HTTP 200.
+
+## Phase 7: GST tax invoices (2027-01-01, not committed)
+
+- **One tax invoice per parcel, issued at dispatch** inside the same transaction as the stock commit. This covers every dispatch path: admin order status, WMS dispatch and courier events. Issuing is idempotent per parcel. Parcels dispatched before Phase 7 have no invoice.
+- **Numbering.** `KE/26-27/00001`, gap-free per financial year (counter row locked in the dispatch transaction), restarting every 1 April (IST). The prefix is locked once an invoice exists in the year. The credit-note series `KE/CN/26-27/001` is defined for Phase 8.
+- **Seller.** The trade name "Khushbu Enterprises" is printed (the legal name is kept in the snapshot and used in the e-invoice JSON). The GSTIN and address come from the dispatching warehouse's registration. The email, phone and website come from Business details.
+- **Tax.** The place of supply is the delivery state: CGST + SGST/UTGST inside Bihar, IGST elsewhere. The rate is the product's slab at invoicing, else the order line's slab, else a provisional 18% with a warning (the owner's decision: a missing slab does not block dispatch). Shipping is a composite supply at the rate and HSN of the parcel's highest-value item (CGST Act s.8(a); to be confirmed by a CA). The invoice total equals what the customer paid.
+- **Option A.** Only warehouses with an active GST registration can dispatch (today only GOP-01). Dispatch from DEL-01, BOM-01 and BLR-01 is refused with a message, and their stock is not offered: storefront stock, the in-stock filter, the cart check and checkout reservation count dispatchable warehouses only. **The storefront shows everything out of stock until stock is transferred to GOP-01.**
+- **B2B.** Optional "I need a GST invoice for my business" at checkout (GSTIN checksum checked, registered name required). The invoice's bill-to carries both.
+- **e-Invoicing (manual).** A Business Settings switch. When it is on, B2B invoices are marked "IRN pending". Admin > Invoices downloads INV-01 v1.1 JSON with a list of problems. The admin uploads it on the IRP portal and pastes the response back. IRN, acknowledgement and signed QR are validated and stored, and the PDF prints the IRN and QR.
+- **PDF** (A4, pdfkit). Layout: header; Bill to / Ship to; HSN-wise lines with CGST/SGST or IGST columns; amount in words; IRN block; the uploaded signature or "Computer-generated invoice; no signature required."; footer with "Subject to Gopalganj jurisdiction." and "E. & O.E.".
+- **Screens.**
+  - Admin: **Invoices (GST)** (filters, totals, view/download, e-invoice JSON, enter IRN); Business Settings **Invoice settings** (prefix, jurisdiction, footer, e-invoicing, signature upload/preview/remove); invoice link per parcel on Orders; "Cannot dispatch" on Warehouses.
+  - Web: B2B fields at checkout; invoice download per package on the order page.
+  - WMS: "Print tax invoice" after dispatch.
+
+### Known limits
+
+- **No IRP or GSP connection.** e-Invoicing is JSON download and manual IRN entry only. The JSON has not been validated against the live IRP. IRN cancellation (24 hours, on the portal) is not recorded here.
+- **Contacts on the invoice** currently are the administrator's own email and mobile, backfilled at registration. Set business support contacts in Business Settings.
+- **Corrections need credit notes** (Phase 8). This includes invoices issued at the provisional 18%.
+- **Buyer GSTIN state vs delivery state.** Only a delivery address is collected. When the GSTIN's state differs, the e-invoice JSON reports it as a problem.
+- **The signature is not snapshotted.** A reprint uses the current image.
+- **Not reviewed by a tax professional** (shipping rate, provisional rate, layout, e-invoice mapping). **Screens not tried in a browser.**

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { EntityManager, FindOptionsWhere } from 'typeorm';
 import {
   OrderShipment,
@@ -8,6 +8,7 @@ import {
   ShipmentTrackingEvent,
 } from '../../database/entities';
 import { StockMovementContext, WarehouseStockService } from './warehouse-stock.service';
+import { InvoiceService } from '../invoicing/invoice.service';
 
 /** Forward-only progression of a parcel. RTO / CANCELLED are terminal side-exits. */
 const SHIPMENT_STAGE: Record<ShipmentStatus, number> = {
@@ -67,7 +68,11 @@ export interface CarrierEvent {
  */
 @Injectable()
 export class ShipmentLifecycleService {
-  constructor(private readonly stock: WarehouseStockService) {}
+  constructor(
+    private readonly stock: WarehouseStockService,
+    /** FR-INVC-001: optional only so tests can build the service without invoicing. */
+    @Optional() private readonly invoices?: InvoiceService,
+  ) {}
 
   /** Admin changed the ORDER status: cascade to its shipments (forward only). */
   async applyOrderStatus(
@@ -291,7 +296,11 @@ export class ShipmentLifecycleService {
     ctx = { ...ctx, referenceType: 'shipment', referenceId: s.id };
     const dispatched = SHIPMENT_STAGE[next] >= SHIPMENT_STAGE[ShipmentStatus.PICKED_UP] && SHIPMENT_STAGE[next] < 99;
 
-    if (dispatched && s.inventoryState === ShipmentInventoryState.RESERVED) {
+    const firstDispatch = dispatched && s.inventoryState === ShipmentInventoryState.RESERVED;
+    // Owner decision 2027-01-01: no parcel leaves a warehouse that has no GST registration.
+    if (firstDispatch && this.invoices) await this.invoices.assertCanDispatch(manager, s.warehouseId);
+
+    if (firstDispatch) {
       for (const item of s.items) {
         if (item.variantId && item.warehouseId) {
           await this.stock.commit(manager, item.warehouseId, item.variantId, item.quantity, ctx);
@@ -334,6 +343,11 @@ export class ShipmentLifecycleService {
       },
     ];
     await this.saveColumns(manager, s);
+
+    // FR-INVC-001: the tax invoice is issued with the dispatch, in the same transaction.
+    if (firstDispatch && this.invoices) {
+      await this.invoices.issueForShipment(manager, s.id, { actorAdminId: ctx.actorAdminId ?? null });
+    }
   }
 
   /**

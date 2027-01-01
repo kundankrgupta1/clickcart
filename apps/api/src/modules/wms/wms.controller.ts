@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { Response } from 'express';
+import { InvoiceService } from '../invoicing/invoice.service';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AdminRole as R } from '../../database/entities/enums';
@@ -41,6 +43,7 @@ export class WmsController {
     private readonly inventory: WmsInventoryService,
     private readonly staff: WmsStaffService,
     private readonly transfers: StockTransfersService,
+    private readonly invoices: InvoiceService,
   ) {}
 
   @Get('me')
@@ -97,6 +100,18 @@ export class WmsController {
   @ApiOperation({ summary: 'Hand over to courier: records courier + AWB and commits stock' })
   dispatch(@CurrentStaff() ctx: WmsContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DispatchShipmentDto) {
     return this.fulfilment.dispatch(ctx, id, dto);
+  }
+
+  @Get('shipments/:id/invoice.pdf')
+  @WmsRoles(R.DISPATCHER, R.PACKER)
+  @ApiOperation({ summary: 'Tax invoice of a dispatched parcel, to print and put in the box' })
+  async invoicePdf(@CurrentStaff() ctx: WmsContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const inv = await this.invoices.findForWarehouse(ctx.warehouseId, id);
+    const pdf = await this.invoices.pdf(inv);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="Invoice_${inv.invoiceNumber.replace(/[^A-Za-z0-9-]+/g, '_')}.pdf"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.end(pdf);
   }
 
   // ------------------------------------------------------------ inventory

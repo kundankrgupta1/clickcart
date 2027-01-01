@@ -463,6 +463,9 @@ export interface Warehouse {
   priority: number;
   isActive: boolean;
   gstRegistrationId?: string | null;
+  /** FR-INVC-001 / Option A: false until the warehouse has an active GST registration; its stock is not sold. */
+  canDispatch?: boolean;
+  dispatchBlockReason?: string | null;
   supportedCategories: string[];
   /** Two-digit GST state code; null when the state name is not recognised. */
   stateCode?: string | null;

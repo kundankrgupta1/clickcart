@@ -218,3 +218,32 @@ All admin routes are central admin only and answer 401 without a token.
   - `PATCH /admin/auth/me` and WMS staff create/update: mobile must be a 10-digit Indian mobile (400), unique (409).
   - `GET /admin/auth/me` adds emailVerifiedAt and passwordChangedAt.
   - Sign-in answers 429 after too many attempts.
+
+## Invoices (Phase 7, 2027-01-01)
+
+### Admin (central admin; 401 without a token)
+
+- `GET /admin/invoices?from&to&q&b2b&irnStatus&warnings&page&limit` → `{ items, total, page, limit, totals }`.
+- `GET /admin/invoices/:id` → the invoice with its lines.
+- `GET /admin/orders/:orderId/invoices` → the order's invoices.
+- `GET /admin/invoices/:id/pdf[?download=1]` → application/pdf.
+- `GET /admin/invoices/:id/e-invoice` → `{ invoiceNumber, json, problems }`. B2B only.
+- `PUT /admin/invoices/:id/irn` with `{ response }` (the pasted IRP JSON) or `{ irn, ackNo, ackDate, signedQrCode }`. 400 when invalid; 409 when the invoice already has an IRN or the IRN is on another invoice.
+- `GET/PUT /admin/invoice-settings`: `{ invoicePrefix, invoiceJurisdiction, invoiceFooter, eInvoicingEnabled }`. Changing the prefix returns 409 once the year has an invoice.
+- `PUT /admin/invoice-settings/signature` (multipart field `file`, PNG/JPEG, 300 KB max); `DELETE` and `GET` on the same path.
+
+### Customer, signed in (own orders only; 404 otherwise)
+
+- `GET /orders/my/:orderNumber/invoices`
+- `GET /orders/my/:orderNumber/invoices/:id/pdf`
+
+### WMS (Dispatcher, Packer, Manager; own warehouse only)
+
+- `GET /wms/shipments/:id/invoice.pdf`
+
+### Changed endpoints
+
+- **Checkout** `POST /orders/checkout` accepts optional `buyerGstin` and `buyerBusinessName` (both or neither; 400 when the checksum fails or the name is missing).
+- **Dispatch** (any path) returns 400 when the warehouse has no GST registration.
+- **`GET /admin/warehouses`** adds `canDispatch` and `dispatchBlockReason`.
+- **Storefront** product, cart, wishlist, collection and page responses report stock from dispatchable warehouses only.

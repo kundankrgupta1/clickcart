@@ -46,6 +46,18 @@ import { OrderNotificationService } from './order-notification.service';
 import { checkAdminTransition } from './order-transitions';
 import { PricingService, Quote } from '../promotions/pricing.service';
 import { BusinessSettingsService } from '../business/business-settings.service';
+import { checkGstin } from '../taxation/gst-engine';
+
+/** FR-INVC-001: optional B2B details from checkout. Both or neither; the GSTIN must pass its checksum. */
+export function checkBuyerGstin(gstinRaw?: string | null, nameRaw?: string | null): { gstin: string; businessName: string } | null {
+  const g = gstinRaw?.trim() ?? '';
+  const name = nameRaw?.trim().replace(/\s+/g, ' ') ?? '';
+  if (!g) return null;
+  const r = checkGstin(g);
+  if (!r.ok) throw new BadRequestException(`Business GSTIN: ${r.problem}`);
+  if (name.length < 2) throw new BadRequestException('Enter the business name for the GST invoice');
+  return { gstin: r.gstin, businessName: name.slice(0, 200) };
+}
 import {
   CreateOrderDto,
   QuoteDto,
@@ -176,6 +188,7 @@ export class OrdersService {
     if (!isValidIndianPincode(deliveryPincode)) {
       throw new BadRequestException('A valid 6-digit PIN code is required in the shipping address');
     }
+    const buyer = checkBuyerGstin(dto.buyerGstin, dto.buyerBusinessName);
 
     const gateway = this.paymentRegistry.getGateway(dto.paymentProvider ?? PaymentProvider.RAZORPAY);
     if (gateway.mode === 'unavailable') {
@@ -277,6 +290,8 @@ export class OrdersService {
           userId: userId ?? null,
           customerEmail,
           customerName: dto.customerName.trim(),
+          buyerGstin: buyer?.gstin ?? null,
+          buyerBusinessName: buyer?.businessName ?? null,
           shippingAddress: { ...dto.shippingAddress, postalCode: deliveryPincode },
           currency: 'INR',
           subtotalCents,

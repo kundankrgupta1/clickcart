@@ -9,7 +9,7 @@
 | Stock released for abandoned checkouts | Yes (Phase 0) | `ORDER_PAYMENT_TTL_MINUTES` |
 | Order status integrity | Yes (Phase 0) | |
 | Customer data not exposed publicly | Yes (Phase 0) | |
-| GST-correct tax and invoices | **No** | Phases 3 and 7. Needs verified tax data and tax-professional sign-off. |
+| GST-correct tax and invoices | Partial (2027-01-01) | Invoices are issued per parcel at dispatch (Phase 7). Still needed: tax-professional sign-off (slabs, shipping rate, layout); slabs on the 14 products without one; GSTINs for DEL-01, BOM-01 and BLR-01 (until then only GOP-01 can sell); real support contacts in Business Settings. e-Invoicing is manual IRP upload only; credit notes are in Phase 8. |
 | Returns, refunds, credit notes | **No** | Phase 8 |
 | Rate limiting on auth | Partial (2027-01-01) | Admin/WMS sign-in, password reset and registration are limited per IP and email, in memory per process. Storefront sign-in is not. A shared store (Redis) is needed with more than one API process. |
 | Health checks | Yes (Phase 0) | Point the load balancer at `/api/v1/health/ready`. |

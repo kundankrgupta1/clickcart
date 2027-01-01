@@ -2,6 +2,7 @@
 
 import { BusinessVerticalsForm } from '@/components/BusinessVerticalsForm';
 import { BusinessProfileForm } from '@/components/business/BusinessProfileForm';
+import { InvoiceSettingsCard } from '@/components/business/InvoiceSettingsCard';
 import { Card } from '@/components/ui/primitives';
 import { Store } from 'lucide-react';
 
@@ -17,6 +18,9 @@ export default function BusinessSettingsPage() {
             </div>
             <Card className="p-6">
                 <BusinessProfileForm />
+            </Card>
+            <Card className="p-6">
+                <InvoiceSettingsCard />
             </Card>
             <Card className="p-6">
                 <h2 className="mb-4 text-base font-bold text-brand-ink">Business verticals</h2>

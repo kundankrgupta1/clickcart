@@ -56,6 +56,14 @@ export class Order {
   @Column({ name: 'shipping_address', type: 'jsonb' })
   shippingAddress: ShippingAddressSnapshot;
 
+  /** FR-INVC-001: GSTIN a business buyer gave at checkout for a B2B invoice. */
+  @Column({ name: 'buyer_gstin', type: 'char', length: 15, nullable: true })
+  buyerGstin: string | null;
+
+  /** Business name for the B2B invoice (required with buyerGstin). */
+  @Column({ name: 'buyer_business_name', type: 'varchar', length: 200, nullable: true })
+  buyerBusinessName: string | null;
+
   @Column({ type: 'char', length: 3, default: 'INR' })
   currency: string;
 

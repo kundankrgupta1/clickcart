@@ -3,7 +3,7 @@
 import { use, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, CheckCircle2, ClipboardCheck, Hand, Package, Printer, Truck } from 'lucide-react';
-import { dispatchShipment, fetchShipment, markPicked, packShipment, startPicking } from '@/lib/api';
+import { dispatchShipment, fetchShipment, markPicked, openInvoicePdf, packShipment, startPicking } from '@/lib/api';
 import { useAction, useLoad } from '@/lib/useLoad';
 import { useWmsAuth } from '@/context/AuthContext';
 import { attrText, can, fmtDate, fmtDateTime, STATUS_LABEL, STATUS_VARIANT } from '@/lib/format';
@@ -17,7 +17,8 @@ const BOXES = ['Polybag (S)', 'Polybag (L)', 'BOX-S (20x15x10)', 'BOX-M (30x25x1
 
 export default function ShipmentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { me } = useWmsAuth();
+  const { me, token } = useWmsAuth();
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const { data, error, setData } = useLoad((t) => fetchShipment(t, id), [id]);
   const action = useAction();
   const [done, setDone] = useState<string | null>(null);
@@ -41,6 +42,8 @@ export default function ShipmentPage({ params }: { params: Promise<{ id: string 
   const addr = s.order.shippingAddress;
   const allChecked = s.items.every((i) => checked[i.id]);
   const picking = s.shipmentStatus === 'PENDING' || s.shipmentStatus === 'PICKING';
+  // The invoice is issued when the parcel leaves (FR-INVC-001); before that there is none to print.
+  const dispatched = !['PENDING', 'PICKING', 'PICKED', 'PACKED', 'CANCELLED'].includes(s.shipmentStatus);
 
   return (
     <div>
@@ -48,9 +51,23 @@ export default function ShipmentPage({ params }: { params: Promise<{ id: string 
         <Link href="/orders" className="inline-flex items-center gap-1 text-sm font-semibold text-brand-muted hover:text-brand-ink">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to queue
         </Link>
-        <Button variant="outline" size="sm" onClick={() => window.print()}>
-          <Printer className="h-3.5 w-3.5" aria-hidden="true" /> Print packing slip
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {dispatched && (can(me?.role, 'DISPATCHER') || can(me?.role, 'PACKER')) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setInvoiceError(null);
+                openInvoicePdf(token, s.id).catch((e) => setInvoiceError(e instanceof Error ? e.message : String(e)));
+              }}
+            >
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" /> Print tax invoice
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => window.print()}>
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" /> Print packing slip
+          </Button>
+        </div>
       </div>
 
       <div className="no-print mb-4 flex flex-wrap items-center gap-3">
@@ -65,6 +82,7 @@ export default function ShipmentPage({ params }: { params: Promise<{ id: string 
 
       <div className="no-print space-y-3">
         <ErrorNote message={action.error} />
+        <ErrorNote message={invoiceError} />
         <SuccessNote message={done} />
       </div>
 

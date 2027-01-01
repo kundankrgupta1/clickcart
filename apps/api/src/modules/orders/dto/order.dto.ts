@@ -8,6 +8,8 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -103,6 +105,18 @@ export class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => CheckoutItemDto)
   items: CheckoutItemDto[];
+
+  @ApiPropertyOptional({ example: '10AABCU9603R1ZX', description: 'FR-INVC-001: GSTIN for a business (B2B) invoice' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9A-Za-z]{15}$/, { message: 'A GSTIN has 15 letters and digits' })
+  buyerGstin?: string;
+
+  @ApiPropertyOptional({ example: 'Sharma Traders', description: 'Business name on the B2B invoice (required with buyerGstin)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  buyerBusinessName?: string;
 
   @ApiPropertyOptional({ description: 'Coupon code; an invalid code fails the order with the reason' })
   @IsOptional()

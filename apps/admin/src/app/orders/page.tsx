@@ -4,7 +4,7 @@ import { ShipmentLogisticsPanel } from '@/components/ShipmentLogisticsPanel';
 import { Button } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/primitives';
 import { useAdminAuth } from '@/context/AuthContext';
-import { fetchAdminOrders, fetchLogistics, STOREFRONT_URL, updateAdminOrderStatus } from '@/lib/api-client';
+import { fetchAdminOrders, fetchLogistics, fetchOrderInvoices, openAdminPdf, STOREFRONT_URL, updateAdminOrderStatus } from '@/lib/api-client';
 import { formatMoney } from '@/lib/currency';
 import { Order, OrderStatus } from '@/lib/types';
 import { Mail, Truck } from 'lucide-react';
@@ -30,6 +30,25 @@ export default function AdminOrdersPage() {
     >({});
     const [notice, setNotice] = useState<string | null>(null);
     const [couriers, setCouriers] = useState<string[]>([]);
+    /** FR-INVC-001: the invoice issued for each dispatched parcel, by shipment id. */
+    const [invoices, setInvoices] = useState<Record<string, { id: string; invoiceNumber: string }>>({});
+
+    useEffect(() => {
+        const dispatched = orders.filter((o) => o.shipments?.some((s) => s.inventoryState !== 'RESERVED'));
+        if (!dispatched.length) return;
+        let live = true;
+        Promise.all(dispatched.map((o) => fetchOrderInvoices(o.id, token).catch(() => [])))
+            .then((lists) => {
+                if (!live) return;
+                const map: Record<string, { id: string; invoiceNumber: string }> = {};
+                for (const inv of lists.flat()) map[inv.shipmentId] = { id: inv.id, invoiceNumber: inv.invoiceNumber };
+                setInvoices(map);
+            })
+            .catch(() => undefined);
+        return () => {
+            live = false;
+        };
+    }, [orders, token]);
 
     useEffect(() => {
         fetchLogistics(token)
@@ -180,6 +199,22 @@ export default function AdminOrdersPage() {
                                                     {s.courierName ? ` · ${s.courierName}` : ''}
                                                     {s.awbNumber ? ` · AWB ${s.awbNumber}` : ' · no AWB yet'}
                                                 </p>
+                                                {invoices[s.id] && (
+                                                    <p className="mt-1 text-brand-muted">
+                                                        Tax invoice{' '}
+                                                        <button
+                                                            type="button"
+                                                            className="font-mono font-semibold text-brand-primary hover:underline"
+                                                            onClick={() =>
+                                                                void openAdminPdf(`/api/v1/admin/invoices/${invoices[s.id].id}/pdf`, token).catch((e) =>
+                                                                    setNotice(e instanceof Error ? e.message : String(e)),
+                                                                )
+                                                            }
+                                                        >
+                                                            {invoices[s.id].invoiceNumber}
+                                                        </button>
+                                                    </p>
+                                                )}
                                                 {s.estimatedDeliveryDate && (
                                                     <p className="mt-1 text-brand-muted">
                                                         Estimated: dispatch {s.estimatedDispatchDate ?? '—'}, delivery{' '}

@@ -17,6 +17,7 @@ import {
 } from '../../database/entities';
 import { stateCodeFor, stateName } from '../taxation/gst-states';
 import { CreateWarehouseDto, UpdateWarehouseDto, WarehouseHolidayDto, WarehouseStockQueryDto } from './dto/fulfillment.dto';
+import { dispatchableWarehouseIds } from '../invoicing/dispatch-eligibility';
 import { calendarProblems, dispatchReadyDate, indiaClock, processingStartDate } from './warehouse-calendar';
 
 /** Admin management of warehouses and per-warehouse stock. */
@@ -43,10 +44,20 @@ export class WarehousesService {
            FROM warehouse_inventory GROUP BY warehouse_id`,
       );
     const byId = new Map(totals.map((t) => [t.warehouse_id, t]));
+    const dispatchable = await dispatchableWarehouseIds(this.dataSource.manager);
     return warehouses.map((w) => {
       const t = byId.get(w.id);
       return {
         ...w,
+        // Owner decision 2027-01-01: no GSTIN, no dispatch and no sales from this warehouse.
+        canDispatch: dispatchable.has(w.id),
+        dispatchBlockReason: dispatchable.has(w.id)
+          ? null
+          : !w.isActive
+            ? 'Warehouse is deactivated'
+            : w.gstRegistrationId
+              ? 'Its GST registration is not active'
+              : 'No GST registration linked: its stock cannot be sold or dispatched',
         stats: {
           skuCount: Number(t?.skus ?? 0),
           stockQty: Number(t?.stock ?? 0),

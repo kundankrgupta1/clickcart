@@ -18,6 +18,7 @@ import { WarehouseSelectorService } from './warehouse-selector.service';
 import { WarehouseStockService } from './warehouse-stock.service';
 import { WarehousesController } from './warehouses.controller';
 import { WarehousesService } from './warehouses.service';
+import { InvoicingModule } from '../invoicing/invoicing.module';
 
 /**
  * Multi-warehouse inventory, PIN-code serviceability, delivery estimation (TAT) and
@@ -26,6 +27,7 @@ import { WarehousesService } from './warehouses.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Warehouse, WarehouseInventory, PincodeServiceabilityCache, OrderShipment]),
+    InvoicingModule,
   ],
   controllers: [DeliveryController, WarehousesController, LogisticsController],
   providers: [

@@ -25,6 +25,7 @@ import {
     Warehouse,
     FileUp,
     CreditCard,
+    ReceiptText,
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -48,6 +49,7 @@ const NAV_ITEMS: Array<{ href: string; label: string; icon: typeof KeyRound; sup
     { href: '/orders', label: 'Orders & Delivery', icon: Truck },
     { href: '/logistics', label: 'Logistics & Couriers', icon: Truck },
     { href: '/payments', label: 'Payments & Reconciliation', icon: CreditCard },
+    { href: '/invoices', label: 'Invoices (GST)', icon: ReceiptText },
     { href: '/reports', label: 'Sales Reports (CSV/PDF)', icon: FileSpreadsheet },
     { href: '/business-settings', label: 'Business Settings', icon: Store },
     { href: '/admins', label: 'Admin Accounts', icon: KeyRound, superAdminOnly: true },

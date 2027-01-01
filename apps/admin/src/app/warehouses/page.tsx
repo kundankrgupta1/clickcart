@@ -363,6 +363,7 @@ export default function WarehousesPage() {
                                 <div className="flex flex-col items-end gap-1">
                                     <span className="font-mono text-xs font-bold text-brand-ink">{w.code}</span>
                                     <Badge variant={w.isActive ? 'trust' : 'neutral'}>{w.isActive ? 'Active' : 'Inactive'}</Badge>
+                                    {w.canDispatch === false && <Badge variant="danger">Cannot dispatch</Badge>}
                                 </div>
                             </div>
 
@@ -383,6 +384,12 @@ export default function WarehousesPage() {
                                     </div>
                                 ))}
                             </dl>
+
+                            {w.canDispatch === false && w.dispatchBlockReason && (
+                                <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">
+                                    {w.dispatchBlockReason} Its stock is not offered on the storefront until then.
+                                </p>
+                            )}
 
                             <p className="mt-3 text-xs text-brand-muted">
                                 {(w.workingDays ?? []).map((d) => DAYS[d - 1]?.[1]).join(' ')} · {hm(w.opensAt)}–{hm(w.closesAt)} · cut-off {hm(w.orderCutoff)} · prep {w.prepDays ?? 0}d

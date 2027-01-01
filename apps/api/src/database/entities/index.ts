@@ -39,3 +39,4 @@ export * from './stock-operation.entity';
 export * from './logistics-settings.entity';
 export * from './payment-event.entity';
 export * from './auth-otp.entity';
+export * from './invoice.entity';

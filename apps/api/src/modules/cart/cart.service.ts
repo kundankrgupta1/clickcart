@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { sellableByVariant } from '../fulfillment/sellable-stock';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Cart, CartItem, ProductStatus, ProductVariant } from '../../database/entities';
@@ -55,7 +56,9 @@ export class CartService {
     ) {
       throw new NotFoundException('Product variant not found');
     }
-    const available = variant.stockQuantity - variant.reservedQuantity;
+    // Only stock in warehouses that can dispatch (owner decision 2027-01-01).
+    const sellable = (await sellableByVariant(this.variantsRepo.manager, [variant.id])).get(variant.id);
+    const available = Math.max(0, (sellable?.stock ?? 0) - (sellable?.reserved ?? 0));
     if (dto.quantity > available) {
       throw new BadRequestException(`Only ${available} unit(s) available in stock`);
     }

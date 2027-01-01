@@ -6,7 +6,9 @@ import {
   Param,
   Post,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { SellableStockInterceptor } from '../fulfillment/sellable-stock';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { WishlistService } from './wishlist.service';
 import { MergeWishlistDto, ToggleWishlistDto } from './dto/wishlist.dto';
@@ -17,6 +19,7 @@ import { AuthUserPayload, CurrentUser } from '../../common/decorators/current-us
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('api/v1/wishlist')
+@UseInterceptors(SellableStockInterceptor)
 export class WishlistController {
   constructor(private readonly wishlistService: WishlistService) {}
 

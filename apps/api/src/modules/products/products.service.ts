@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { SELLABLE_PRODUCT_SQL } from '../fulfillment/sellable-stock';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import {
@@ -129,9 +130,8 @@ export class ProductsService {
     }
 
     if (query.inStock === 'true') {
-      qb.andWhere(
-        'EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id = product.id AND pv.is_active = TRUE AND pv.stock_quantity > pv.reserved_quantity)',
-      );
+      // Only stock in warehouses that can dispatch (owner decision 2027-01-01).
+      qb.andWhere(SELLABLE_PRODUCT_SQL('product'));
     }
 
     switch (query.sort) {

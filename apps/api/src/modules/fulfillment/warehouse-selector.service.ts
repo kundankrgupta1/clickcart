@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { Warehouse, WarehouseInventory } from '../../database/entities';
 import { estimateDistanceKm, GeoPoint } from './utils/pincode.util';
+import { DISPATCHABLE_WAREHOUSE_SQL } from '../invoicing/dispatch-eligibility';
 
 export interface RankedWarehouse {
   warehouse: Warehouse;
@@ -59,6 +60,8 @@ export class WarehouseSelectorService {
       .innerJoinAndSelect('inv.warehouse', 'w')
       .where('inv.variantId IN (:...variantIds)', { variantIds })
       .andWhere('w.isActive = TRUE')
+      // Owner decision 2027-01-01: sell only from warehouses that can dispatch (GSTIN linked).
+      .andWhere(DISPATCHABLE_WAREHOUSE_SQL('w'))
       .andWhere('inv.stockQty - inv.reservedQty > 0')
       .orderBy('inv.id', 'ASC');
     if (opts.lock) {

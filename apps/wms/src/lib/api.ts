@@ -53,6 +53,26 @@ async function call<T>(path: string, token: string | null, init: RequestInit = {
   return json.data;
 }
 
+/** FR-INVC-001: the parcel's tax invoice (issued at dispatch), opened for printing. */
+export async function openInvoicePdf(token: string | null, shipmentId: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/api/v1/wms/shipments/${shipmentId}/invoice.pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
+  }
+  if (!res.ok) {
+    const j = (await res.json().catch(() => ({}))) as { message?: string | string[] };
+    throw new ApiError(Array.isArray(j.message) ? j.message.join(', ') : j.message || `Could not load the invoice (${res.status})`, res.status);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  window.open(url, '_blank', 'noopener');
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 const qs = (params: Record<string, string | number | undefined | null>) => {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') s.set(k, String(v));

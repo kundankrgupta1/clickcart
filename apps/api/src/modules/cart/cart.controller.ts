@@ -7,7 +7,9 @@ import {
   Post,
   Query,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { SellableStockInterceptor } from '../fulfillment/sellable-stock';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CartService } from './cart.service';
 import { UpsertCartItemDto } from './dto/cart.dto';
@@ -17,6 +19,7 @@ import { AuthUserPayload, CurrentUser } from '../../common/decorators/current-us
 @ApiTags('Cart')
 @Controller('api/v1/cart')
 @UseGuards(OptionalJwtAuthGuard)
+@UseInterceptors(SellableStockInterceptor)
 export class CartController {
   constructor(private readonly cartService: CartService) {}
 
