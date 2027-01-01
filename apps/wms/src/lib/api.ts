@@ -79,7 +79,7 @@ export const fetchProfile = (token: string) => call<StaffProfile>('/api/v1/wms/a
 export const updateProfile = (token: string, body: { name?: string; phone?: string | null }) =>
   call<StaffProfile>('/api/v1/wms/auth/me', token, patch(body));
 export const changePassword = (token: string, body: { currentPassword: string; newPassword: string }) =>
-  call<{ updated: true }>('/api/v1/wms/auth/change-password', token, post(body));
+  call<{ updated: true; accessToken: string }>('/api/v1/wms/auth/change-password', token, post(body));
 export const fetchDashboard = (token: string) => call<WmsDashboard>('/api/v1/wms/dashboard', token);
 
 // ---------------------------------------------------------------- outbound

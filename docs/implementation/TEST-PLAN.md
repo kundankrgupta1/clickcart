@@ -182,3 +182,12 @@ All run on this machine; none needs a browser.
   - a signed webhook over HTTP (needs `RAZORPAY_WEBHOOK_SECRET` and an API restart; then use `npm run webhook:test`);
   - a real Razorpay delivery or the live payments lookup;
   - the new screens in a browser.
+
+
+## Business registration and sign-in (2027-01-01)
+
+- **Unit.** verification spec (mobiles, passwords, usernames, business details, rate limiter, OTP issue/verify/expiry/attempts/cool-down/proofs) and onboarding spec (closed when registered, setup key, all problems at once). Full API suite: 211/211.
+- **Integration** (`scratchpad/p8/onboarding-integration.ts`, one rolled-back transaction, emails stubbed): 49/49. Covers full registration, duplicate email and mobile, second registration refused, used verification refused, forgot/verify/reset, old sessions ended, reused reset token refused, warehouse accounts get no code, change password, profile mobile, email change. Confirms nothing was left behind.
+- **HTTP** on the dev servers: setup status shows registered; email-otp 409; forgot-password generic 200; reset with a bad token 400; `/login`, `/onboarding`, `/profile`, `/business-settings` return 200.
+- **Type checks.** API, admin and WMS clean.
+- **Not run:** a real Resend delivery; the screens in a browser.

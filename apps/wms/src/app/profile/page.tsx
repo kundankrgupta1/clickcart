@@ -55,14 +55,16 @@ export default function ProfilePage() {
     const onChangePassword = async (e: React.FormEvent) => {
         e.preventDefault();
         setPwDone(null);
-        if (next.length < 8) return pw.setError('New password must be at least 8 characters.');
+        if (!/^(?=.*[A-Za-z])(?=.*\d).{8,72}$/.test(next)) return pw.setError('New password needs at least 8 characters, with a letter and a number.');
         if (next !== confirm) return pw.setError('New password and confirmation do not match.');
         const res = await pw.run((t) => changePassword(t, { currentPassword: current, newPassword: next }));
         if (res) {
+            // Sessions from before the change stop working: keep this one with the new token.
+            if (res.accessToken && me) setSession(res.accessToken, me);
             setCurrent('');
             setNext('');
             setConfirm('');
-            setPwDone('Password changed. Use the new password next time you sign in.');
+            setPwDone('Password changed. You were signed out on your other devices.');
         }
     };
 

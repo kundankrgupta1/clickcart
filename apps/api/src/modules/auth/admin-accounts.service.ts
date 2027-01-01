@@ -56,7 +56,8 @@ export class AdminAccountsService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!target) throw new NotFoundException('Admin account not found');
-      await m.update(Admin, target.id, { passwordHash });
+      // Sessions signed in with the old password stop working.
+      await m.update(Admin, target.id, { passwordHash, passwordChangedAt: new Date() });
     });
     return { reset: true };
   }

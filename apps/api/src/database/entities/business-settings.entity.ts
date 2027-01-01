@@ -1,4 +1,14 @@
-import { Check, Column, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm';
+import { Check, Column, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
+
+export interface BusinessAddress {
+  line1: string;
+  line2?: string | null;
+  city: string;
+  state: string;
+  stateCode: string | null;
+  pincode: string;
+  country: 'IN';
+}
 
 /**
  * FR-BIZ-001: the store's business configuration. Exactly one row (id = 1); this is one store,
@@ -7,6 +17,9 @@ import { Check, Column, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 @Entity('business_settings')
 @Check('chk_business_settings_single_row', '"id" = 1')
 @Check('chk_business_settings_one_vertical', 'cardinality("enabled_verticals") >= 1')
+@Check('chk_business_settings_username', `"username" IS NULL OR "username" ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'`)
+@Index('uq_business_settings_username', ['username'], { unique: true, where: '"username" IS NOT NULL' })
+@Index('uq_business_settings_gstin', ['gstin'], { unique: true, where: '"gstin" IS NOT NULL' })
 export class BusinessSettings {
   @PrimaryColumn({ type: 'smallint', default: 1 })
   id: number;
@@ -17,6 +30,51 @@ export class BusinessSettings {
   /** When an admin confirmed the verticals in onboarding; null = still to confirm. */
   @Column({ name: 'onboarding_completed_at', type: 'timestamptz', nullable: true })
   onboardingCompletedAt: Date | null;
+
+  // ---- Business profile (onboarding, FR-BIZ-002). One business per installation (single tenant).
+
+  /** Name shown to customers (trade name). */
+  @Column({ name: 'business_name', type: 'varchar', length: 200, nullable: true })
+  businessName: string | null;
+
+  /** Legal name of the owner or company, as registered. */
+  @Column({ name: 'legal_name', type: 'varchar', length: 200, nullable: true })
+  legalName: string | null;
+
+  /** Unique handle derived from the business name (lower case letters, digits, hyphens). */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  username: string | null;
+
+  /** Proprietorship, Partnership, LLP, Private Limited, ... */
+  @Column({ type: 'varchar', length: 60, nullable: true })
+  constitution: string | null;
+
+  @Column({ name: 'contact_email', type: 'varchar', length: 255, nullable: true })
+  contactEmail: string | null;
+
+  /** +91XXXXXXXXXX */
+  @Column({ name: 'contact_phone', type: 'varchar', length: 20, nullable: true })
+  contactPhone: string | null;
+
+  @Column({ name: 'registered_address', type: 'jsonb', nullable: true })
+  registeredAddress: BusinessAddress | null;
+
+  /** Principal GSTIN, when the business has one (its GST registration holds the details). */
+  @Column({ type: 'char', length: 15, nullable: true })
+  gstin: string | null;
+
+  @Column({ type: 'char', length: 10, nullable: true })
+  pan: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  website: string | null;
+
+  /** Set once, by onboarding: from then on no other business can register on this installation. */
+  @Column({ name: 'registered_at', type: 'timestamptz', nullable: true })
+  registeredAt: Date | null;
+
+  @Column({ name: 'registered_by_admin_id', type: 'uuid', nullable: true })
+  registeredByAdminId: string | null;
 
   @Column({ name: 'updated_by_admin_id', type: 'uuid', nullable: true })
   updatedByAdminId: string | null;

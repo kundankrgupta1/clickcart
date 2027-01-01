@@ -21,6 +21,11 @@ export class BusinessSettingsService {
     @InjectRepository(Category) private readonly categoryRepo: Repository<Category>,
   ) {}
 
+  /** Forget cached settings (after onboarding or a profile change). */
+  invalidate() {
+    this.cache = null;
+  }
+
   private async row(): Promise<BusinessSettings> {
     const found = await this.settingsRepo.findOne({ where: { id: 1 } });
     if (found) return found;

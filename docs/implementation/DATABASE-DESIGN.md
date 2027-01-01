@@ -104,3 +104,17 @@ Migration `1798716639352-PaymentsPhase6` (applied after the backup `clickcart-20
 - **`checkout_requests`.** Columns: scope, idempotency_key, request_sha256, order_id. Unique on (scope, idempotency_key).
 - **Backfill.** Unpaid ORDER_PLACED orders become PAYMENT_PENDING; there were none (the only order is delivered and paid). paid_at is not guessed for old orders.
 - **Down.** Turns PAYMENT_PENDING back into ORDER_PLACED before shrinking the enums.
+
+
+### Business registration and sign-in (2027-01-01)
+
+Migration `1798787686933-BusinessOnboarding` (applied after the backup `clickcart-2027-01-01T-before-onboarding`). Additive only:
+
+- **`business_settings`** gains business_name, legal_name, username (unique when set, format check), constitution, contact_email, contact_phone, registered_address (jsonb: line1, line2, city, state, stateCode, pincode, country), gstin (unique when set), pan, website, registered_at, registered_by_admin_id.
+- **`admins`** gains email_verified_at and password_changed_at; mobile unique when set (`uq_admins_phone`).
+- **New `auth_otps`**: purpose (ONBOARDING_EMAIL, PASSWORD_RESET, EMAIL_CHANGE), email, admin_id, code_hash, expires_at, attempts, verified_at, consumed_at, request_ip, created_at; index on (purpose, email, created_at).
+- **Backfills:**
+  1. Admin mobiles rewritten to +91XXXXXXXXXX where they were valid Indian mobiles (before the unique index).
+  2. The installation is marked registered because a Super Admin already exists.
+  3. The business profile is filled from the one GST registration (Khushbu Enterprises, GSTIN 10KAKPK7555Q1ZX, Gopalganj, Bihar).
+- **Down** drops everything added; mobiles stay in the +91 form.

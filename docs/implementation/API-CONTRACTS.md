@@ -198,3 +198,23 @@ All admin routes are central admin only and answer 401 without a token.
 - **New (central admin; 401 without a token):**
   - `GET /api/v1/admin/payments/reconciliation?days=1..90` returns the report with gateway info, counts and issues (kind, severity, order, message).
   - `GET /api/v1/admin/payments/events?limit=1..200` returns the latest payment signals.
+
+
+## Business registration and admin sign-in (2027-01-01)
+
+- **New, public** (`x-setup-token` header when `SETUP_TOKEN` is set; every step answers 409 once registered):
+  - `GET /api/v1/setup/status` returns registered, businessName, setupTokenRequired, emailDelivery, verticals, constitutions.
+  - `POST /api/v1/setup/email-otp` {email}: 429 within 60 s or after 5 an hour; 409 if an account has the email.
+  - `POST /api/v1/setup/email-otp/verify` {email, code} returns verificationToken (30 minutes).
+  - `GET /api/v1/setup/username-suggestion?name=`, `GET /api/v1/setup/username-check?username=`.
+  - `POST /api/v1/setup/complete` {admin {name, email, phone, password}, emailVerificationToken, business {businessName, legalName?, username, constitution?, contactEmail?, contactPhone?, address {line1, line2?, city, state, pincode}, gstin?, website?}, enabledVerticals[]}: 201; 400 lists every problem; 409 on duplicates or if already registered.
+- **New, public:**
+  - `POST /api/v1/admin/auth/forgot-password` {email}: always 200 with the same body.
+  - `POST /api/v1/admin/auth/verify-reset-otp` {email, code} returns resetToken (15 minutes).
+  - `POST /api/v1/admin/auth/reset-password` {resetToken, newPassword}: 400 if used, expired or weak.
+- **New, central admin:** `POST /admin/auth/me/email-otp` {newEmail}; `POST /admin/auth/me/email` {newEmail, code}; `GET/PUT /admin/business-profile`.
+- **Changed:**
+  - `POST /admin/auth/change-password` and `/wms/auth/change-password` return `accessToken`; tokens issued before it are refused (401).
+  - `PATCH /admin/auth/me` and WMS staff create/update: mobile must be a 10-digit Indian mobile (400), unique (409).
+  - `GET /admin/auth/me` adds emailVerifiedAt and passwordChangedAt.
+  - Sign-in answers 429 after too many attempts.

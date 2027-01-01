@@ -10,6 +10,19 @@ import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
 import { Admin, AdminRole, isWarehouseRole, Warehouse } from '../../database/entities';
 import { CreateStaffDto, ResetStaffPasswordDto, UpdateStaffDto } from './dto/wms.dto';
 import { WmsContext } from './wms-access.guard';
+import { normalizeIndianMobile } from '../verification/identity-rules';
+
+const PHONE_TAKEN = 'This mobile number is already used by another staff account';
+/** One stored form (+91XXXXXXXXXX) so the unique index sees duplicates however they are typed. */
+function staffPhone(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  const p = normalizeIndianMobile(raw);
+  if (!p) throw new BadRequestException('Mobile number must be a 10-digit Indian mobile number');
+  return p;
+}
+const isUnique = (err: unknown) => err instanceof QueryFailedError && (err as QueryFailedError & { code?: string }).code === '23505';
+const uniqueMessage = (err: unknown, fallback: string) =>
+  String((err as { constraint?: string }).constraint ?? '').includes('phone') ? PHONE_TAKEN : fallback;
 
 export interface StaffView {
   id: string;
@@ -49,6 +62,7 @@ export class WmsStaffService {
     this.assertAssignable(dto.role, actor);
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const email = dto.email.trim().toLowerCase();
+    const phone = staffPhone(dto.phone);
 
     try {
       return await this.dataSource.transaction(async (manager) => {
@@ -57,6 +71,7 @@ export class WmsStaffService {
 
         // Uniqueness is checked against `admins` ONLY; a customer account in `users` is irrelevant.
         if (await manager.exists(Admin, { where: { email } })) throw new ConflictException(EMAIL_TAKEN);
+        if (phone && (await manager.exists(Admin, { where: { phone } }))) throw new ConflictException(PHONE_TAKEN);
 
         const admin = await manager.save(
           Admin,
@@ -64,7 +79,7 @@ export class WmsStaffService {
             name: dto.fullName,
             email,
             passwordHash,
-            phone: dto.phone ?? null,
+            phone,
             role: dto.role,
             warehouseId,
             isActive: true,
@@ -75,22 +90,24 @@ export class WmsStaffService {
       });
     } catch (err) {
       // Two simultaneous creates with the same email: the unique index decides.
-      if (err instanceof QueryFailedError && (err as QueryFailedError & { code?: string }).code === '23505') {
-        throw new ConflictException(EMAIL_TAKEN);
-      }
+      if (isUnique(err)) throw new ConflictException(uniqueMessage(err, EMAIL_TAKEN));
       throw err;
     }
   }
 
   async update(warehouseId: string, staffId: string, dto: UpdateStaffDto, actor: StaffActor): Promise<StaffView> {
     if (dto.role !== undefined) this.assertAssignable(dto.role, actor);
+    const phone = dto.phone !== undefined ? staffPhone(dto.phone) : undefined;
     return this.dataSource.transaction(async (manager) => {
       const admin = await this.loadForChange(manager, warehouseId, staffId, actor);
       const patch: Partial<Admin> = {};
       if (dto.role !== undefined) patch.role = dto.role;
       if (dto.isActive !== undefined) patch.isActive = dto.isActive;
       if (dto.fullName !== undefined) patch.name = dto.fullName;
-      if (dto.phone !== undefined) patch.phone = dto.phone || null;
+      if (phone !== undefined) {
+        if (phone && (await manager.exists(Admin, { where: { phone } })) && phone !== admin.phone) throw new ConflictException(PHONE_TAKEN);
+        patch.phone = phone;
+      }
       if (Object.keys(patch).length) await manager.update(Admin, admin.id, patch);
       return this.toView({ ...admin, ...patch } as Admin);
     });
@@ -100,7 +117,7 @@ export class WmsStaffService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
     await this.dataSource.transaction(async (manager) => {
       const admin = await this.loadForChange(manager, warehouseId, staffId, actor);
-      await manager.update(Admin, admin.id, { passwordHash });
+      await manager.update(Admin, admin.id, { passwordHash, passwordChangedAt: new Date() });
     });
     return { reset: true };
   }

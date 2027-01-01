@@ -48,16 +48,20 @@ export class AdminJwtStrategy extends PassportStrategy(Strategy, 'admin-jwt') {
     super({ jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(), ignoreExpiration: false, secretOrKey: jwtSecret(config) });
   }
 
-  async validate(payload: Partial<AuthAdminPayload> & { accountType?: string }): Promise<AuthAdminPayload> {
+  async validate(payload: Partial<AuthAdminPayload> & { accountType?: string; iat?: number }): Promise<AuthAdminPayload> {
     if (payload.accountType !== 'admin' || !payload.sub) {
       throw new UnauthorizedException('Please sign in with a staff account');
     }
     const admin = await this.adminsRepo.findOne({
       where: { id: payload.sub },
-      select: ['id', 'email', 'name', 'role', 'warehouseId', 'isActive'],
+      select: ['id', 'email', 'name', 'role', 'warehouseId', 'isActive', 'passwordChangedAt'],
     });
     if (!admin || !admin.isActive) {
       throw new UnauthorizedException('Account is inactive or has been removed');
+    }
+    // A password change or reset ends every session signed in before it (FR-AUTH-003).
+    if (admin.passwordChangedAt && (payload.iat ?? 0) < Math.floor(admin.passwordChangedAt.getTime() / 1000)) {
+      throw new UnauthorizedException('Your password was changed. Please sign in again.');
     }
     return {
       accountType: 'admin',

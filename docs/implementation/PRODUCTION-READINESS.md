@@ -11,7 +11,7 @@
 | Customer data not exposed publicly | Yes (Phase 0) | |
 | GST-correct tax and invoices | **No** | Phases 3 and 7. Needs verified tax data and tax-professional sign-off. |
 | Returns, refunds, credit notes | **No** | Phase 8 |
-| Rate limiting on auth | **No** | SEC-01 |
+| Rate limiting on auth | Partial (2027-01-01) | Admin/WMS sign-in, password reset and registration are limited per IP and email, in memory per process. Storefront sign-in is not. A shared store (Redis) is needed with more than one API process. |
 | Health checks | Yes (Phase 0) | Point the load balancer at `/api/v1/health/ready`. |
 | Versioned migrations, no synchronize | Yes (2026-12-30) | Deploy step: back up, run `npm run migration:run`, then start the API (it refuses to start in production with pending migrations). |
 | Backups and restore tested | Partial | JSON backups were taken by hand on 2026-12-25/26/28/30. No automated managed-database backup policy is documented. |
@@ -19,4 +19,4 @@
 
 ## Required production environment settings (names only)
 
-`NODE_ENV=production`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (and the webhook URL `/api/v1/payments/razorpay/webhook` registered in the Razorpay dashboard over HTTPS), `LOGISTICS_WEBHOOK_SECRET`, `LOGISTICS_CREDENTIALS_KEY` (32 bytes, base64 or hex; only needed once a courier API provider is added), `ORDER_PAYMENT_TTL_MINUTES` (optional, default 30), plus the existing `DB_*`, JWT and storage settings from `apps/api/.env.example`.
+`NODE_ENV=production`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (and the webhook URL `/api/v1/payments/razorpay/webhook` registered in the Razorpay dashboard over HTTPS), `LOGISTICS_WEBHOOK_SECRET`, `LOGISTICS_CREDENTIALS_KEY` (32 bytes, base64 or hex; only needed once a courier API provider is added), `ORDER_PAYMENT_TTL_MINUTES` (optional, default 30), `RESEND_API_KEY` and `MAIL_FROM` (an address on a domain verified in Resend; without one, codes cannot be emailed and password reset does not work), `SETUP_TOKEN` (recommended until the business is registered), plus the existing `DB_*`, JWT and storage settings from `apps/api/.env.example`.

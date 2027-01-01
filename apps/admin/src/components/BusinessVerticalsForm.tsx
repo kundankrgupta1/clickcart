@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useAdminAuth } from '@/context/AuthContext';
 import { BusinessSettingsView, fetchBusinessSettings, updateBusinessSettings } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
+import { VerticalCheckboxGrid } from '@/components/VerticalCheckboxGrid';
 
 /**
  * FR-BIZ-001: one checkbox per business vertical. Used in onboarding (Overview page) and in
@@ -85,35 +86,18 @@ export function BusinessVerticalsForm({
 
   return (
     <div>
-      <fieldset>
-        <legend className="visually-hidden">Business verticals</legend>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {view.verticals.map((v) => {
-            const on = chosen.has(v.key);
-            return (
-              <label
-                key={v.key}
-                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${on ? 'border-brand-primary bg-brand-primary/5' : 'border-brand-border bg-white'}`}
-              >
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={() => toggle(v.key)}
-                  className="mt-0.5 h-4 w-4 accent-brand-primary"
-                />
-                <span>
-                  <span className="block text-sm font-semibold text-brand-ink">{v.name}</span>
-                  <span className="block text-xs text-brand-muted">
-                    {v.category
-                      ? `${v.category.name} · ${v.activeProducts} live product${v.activeProducts === 1 ? '' : 's'}`
-                      : 'No category linked yet'}
-                  </span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+      <VerticalCheckboxGrid
+        legend="Business verticals"
+        chosen={chosen}
+        onToggle={toggle}
+        options={view.verticals.map((v) => ({
+          key: v.key,
+          name: v.name,
+          detail: v.category
+            ? `${v.category.name} · ${v.activeProducts} live product${v.activeProducts === 1 ? '' : 's'}`
+            : 'No category linked yet',
+        }))}
+      />
 
       {turningOff.length > 0 && (
         <p className="mt-3 text-xs text-amber-800">

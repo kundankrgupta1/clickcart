@@ -70,7 +70,7 @@ async function main() {
         .setLock('pessimistic_write')
         .getOne();
       if (!target) throw new Error(`No SUPER_ADMIN or ADMIN account with email ${email}`);
-      await m.update(Admin, target.id, { passwordHash });
+      await m.update(Admin, target.id, { passwordHash, passwordChangedAt: new Date() });
       console.log(`Password reset for ${target.name} <${target.email}> (${target.role}).${target.isActive ? '' : ' Note: this account is inactive.'}`);
     });
   } finally {

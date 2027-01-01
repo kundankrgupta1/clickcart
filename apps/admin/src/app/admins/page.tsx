@@ -45,10 +45,10 @@ export default function AdminAccountsPage() {
     const problem = !pwd.a
         ? ''
         : !PASSWORD_RULE.test(pwd.a)
-          ? 'Use 8 to 72 characters with at least one letter and one number.'
-          : pwd.b && pwd.a !== pwd.b
-            ? 'The two passwords do not match.'
-            : '';
+            ? 'Use 8 to 72 characters with at least one letter and one number.'
+            : pwd.b && pwd.a !== pwd.b
+                ? 'The two passwords do not match.'
+                : '';
 
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -79,11 +79,6 @@ export default function AdminAccountsPage() {
         <div className="space-y-6">
             <div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-brand-ink">Admin accounts</h1>
-                <p className="mt-1 max-w-2xl text-sm text-brand-muted">
-                    Super Admins and Admins of this console. If an admin has forgotten their password, set a temporary one here and
-                    share it with them securely. Each reset is recorded in the audit log. To change your own password, use your{' '}
-                    <Link href="/profile" className="font-semibold text-brand-primary hover:underline">profile</Link>.
-                </p>
             </div>
 
             {notice && (

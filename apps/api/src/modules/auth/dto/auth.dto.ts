@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RegisterDto {
@@ -60,4 +60,61 @@ export class AdminChangePasswordDto {
   @MinLength(8)
   @MaxLength(128)
   newPassword: string;
+}
+
+/** Forgot password, step 1. The answer is the same whether or not the email has an account. */
+export class ForgotPasswordDto {
+  @ApiProperty({ example: 'owner@example.com' })
+  @IsEmail()
+  @MaxLength(254)
+  email: string;
+}
+
+/** Forgot password, step 2: the emailed code, exchanged for a short-lived reset token. */
+export class VerifyResetOtpDto {
+  @ApiProperty({ example: 'owner@example.com' })
+  @IsEmail()
+  @MaxLength(254)
+  email: string;
+
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'The code has 6 digits' })
+  code: string;
+}
+
+/** Forgot password, step 3. */
+export class ResetPasswordDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000)
+  resetToken: string;
+
+  @ApiProperty({ minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(72)
+  newPassword: string;
+}
+
+/** Change of sign-in email, step 1: send a code to the new address. */
+export class EmailChangeOtpDto {
+  @ApiProperty({ example: 'new@example.com' })
+  @IsEmail()
+  @MaxLength(254)
+  newEmail: string;
+}
+
+/** Change of sign-in email, step 2. */
+export class EmailChangeConfirmDto {
+  @ApiProperty({ example: 'new@example.com' })
+  @IsEmail()
+  @MaxLength(254)
+  newEmail: string;
+
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'The code has 6 digits' })
+  code: string;
 }

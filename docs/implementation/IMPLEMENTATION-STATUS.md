@@ -185,3 +185,22 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - **Idempotency keys never expire.** A customer's key cannot be reused. The storefront makes a new one for each attempt.
 - **No rate limit on the webhook route.** It accepts at most 256 KB, and unsigned requests are refused without being recorded.
 - **Screens not tried in a browser.** The Payments page, the Orders badges and the storefront payment-pending messages compile and load, but nobody has used them.
+
+
+## Business registration, sign-in and password reset (2027-01-01, not committed)
+
+- **Login page redesigned** (split layout, responsive). "Get started / Register your business" shows only while no business is registered.
+- **Forgot password** on the login page: email, 6-digit code, new password. Admin panel only.
+- **`/onboarding`**, 4 steps with progress: administrator (email verified by code, mobile, password), business details (username suggested and checked live, optional GSTIN checked against the state), categories (the existing verticals), review with Edit links. Redirects to sign-in.
+- **Single tenant.** Registration closes for good once done (409 from the API, closed page in the UI). This installation was backfilled as registered, so onboarding is already closed here.
+- **Profile.** Email change by code; mobile stored as +91; password change keeps the current tab signed in and ends other sessions. Same for WMS password change.
+- **Business Settings** gains a business details form (`GET/PUT /admin/business-profile`).
+- **Email** through Resend (`RESEND_API_KEY`, `MAIL_FROM`). Without a key, outside production, codes are written to the API log.
+
+### Known limits
+
+- **Resend test sender.** With `MAIL_FROM=onboarding@resend.dev`, Resend delivers only to the Resend account owner's address. A verified sending domain is needed for anyone else. No real email was sent during the tests.
+- **WhatsApp OTP** is not built.
+- **Rate limits are in memory**, per API process; they reset on restart and are not shared between processes.
+- **WMS has no self-service forgot password.**
+- **Screens not tried in a browser.** They compile and return HTTP 200.

@@ -174,3 +174,18 @@ These are defaults chosen for Phase 4. The owner can change them.
 - **BR-PAY-018** Reconciliation reports and never changes an order.
 - **BR-ORD-010** Checkout with an `Idempotency-Key` (8 to 100 letters, digits or - _ : .) is processed at most once per customer and key. Repeating the same request returns the first order. A different request with the same key gets 422.
 - **BR-ORD-011** Unpaid orders (PAYMENT_PENDING) are not sales. Revenue figures and sales reports leave them out.
+
+
+## Business registration and admin sign-in (FR-BIZ-002, FR-AUTH-002/003) (2027-01-01)
+
+- **BR-BIZ-010 One business per installation.** `business_settings.registered_at` set means the installation is registered. Registration (`/api/v1/setup/*`) is refused with 409 after that, on every step. A second business needs its own installation and database. No multi-tenancy.
+- **BR-BIZ-011 Registration creates the first Super Admin** and the business profile in one transaction, under an advisory lock and a lock on the settings row, so two registrations can never both succeed.
+- **BR-BIZ-012 Setup key.** When `SETUP_TOKEN` is set, every registration step needs it (header `x-setup-token`; 403 without it).
+- **BR-BIZ-013 Business username.** 3-40 lower-case letters, digits and hyphens, not starting or ending with a hyphen, not reserved (admin, api, www, login, setup, wms and others). Suggested from the business name (`name`, then `name-2`, `name-3` ...). Unique.
+- **BR-BIZ-014 GSTIN optional.** When given it must pass the checksum, be unique, and its state code must match the registered address state. PAN is taken from it. A matching GST registration is created when missing.
+- **BR-AUTH-010 Unique identities.** Admin email and mobile (stored as +91XXXXXXXXXX) are unique across all admin and warehouse accounts; GSTIN and business username are unique. Duplicates get 409 with a plain message.
+- **BR-AUTH-011 Email codes.** 6 digits, valid 10 minutes, stored only as an HMAC. One new code per minute and at most 5 an hour per address and purpose. A new code cancels the older one. Five wrong tries burn the code. A used code can never be used again. A code whose email could not be sent is deleted.
+- **BR-AUTH-012 Forgot password (admin panel only).** Same answer whether or not the email has an account (the cool-down is not revealed either). Only active Super Admin / Admin accounts get a code. The code is exchanged for a 15-minute reset token, used once. Warehouse staff are reset by their manager or an admin, as before.
+- **BR-AUTH-013 Sessions end on password change.** Changing or resetting a password sets `admins.password_changed_at`; every token issued before it is refused. Change-password returns a fresh token for the current tab. A "password changed" email is sent.
+- **BR-AUTH-014 Rate limits** (per API process, in memory): sign-in 30 per IP and 10 per email in 15 minutes; forgot-password 10 per IP an hour; code checks 30 per IP in 15 minutes; registration steps 10 per IP an hour.
+- **BR-AUTH-015 Email change** needs a code sent to the new address; the old address is told afterwards.

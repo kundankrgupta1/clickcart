@@ -58,7 +58,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const { user, ready } = useAdminAuth();
 
-    const isLoginRoute = pathname === '/login';
+    // Pages open without a session: sign-in (with password reset) and first-run business registration.
+    const isLoginRoute = pathname === '/login' || pathname === '/onboarding';
 
     useEffect(() => {
         if (ready && !user && !isLoginRoute) {

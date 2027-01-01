@@ -4,8 +4,16 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Skeleton } from '@/components/ui/primitives';
 import { useAdminAuth } from '@/context/AuthContext';
-import { AdminProfile, changeAdminPassword, fetchAdminProfile, updateAdminProfile } from '@/lib/api-client';
-import { KeyRound, LogOut, Save } from 'lucide-react';
+import { CodeInput, PASSWORD_HELP, PASSWORD_RULE, PasswordChecks, useCountdown } from '@/components/auth/AuthUi';
+import {
+    AdminProfile,
+    changeAdminPassword,
+    confirmEmailChange,
+    fetchAdminProfile,
+    requestEmailChange,
+    updateAdminProfile,
+} from '@/lib/api-client';
+import { KeyRound, LogOut, Mail, Save, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 
@@ -72,16 +80,18 @@ export default function AdminProfilePage() {
 
     const onChangePassword = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (next.length < 8) return setPwMsg({ ok: false, text: 'New password must be at least 8 characters.' });
+        if (!PASSWORD_RULE.test(next)) return setPwMsg({ ok: false, text: PASSWORD_HELP });
         if (next !== confirm) return setPwMsg({ ok: false, text: 'New password and confirmation do not match.' });
         setPwBusy(true);
         setPwMsg(null);
         try {
-            await changeAdminPassword({ currentPassword: current, newPassword: next }, token);
+            const res = await changeAdminPassword({ currentPassword: current, newPassword: next }, token);
+            // The old session token stops working once the password changes: keep this tab signed in with the new one.
+            if (res.accessToken && user) setSession(res.accessToken, user);
             setCurrent('');
             setNext('');
             setConfirm('');
-            setPwMsg({ ok: true, text: 'Password changed. Use the new password next time you sign in.' });
+            setPwMsg({ ok: true, text: 'Password changed. You were signed out on your other devices.' });
         } catch (err) {
             setPwMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not change password' });
         } finally {
@@ -138,11 +148,8 @@ export default function AdminProfilePage() {
                         <Field label="Full name" htmlFor="pf-name">
                             <input id="pf-name" className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={160} autoComplete="name" required />
                         </Field>
-                        <Field label="Phone" htmlFor="pf-phone" hint="Optional.">
+                        <Field label="Mobile number" htmlFor="pf-phone" hint="Optional. A 10-digit Indian mobile, saved as +91…">
                             <input id="pf-phone" className={inputClass} value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={30} autoComplete="tel" inputMode="tel" />
-                        </Field>
-                        <Field label="Email" htmlFor="pf-email" hint="Used to sign in. Cannot be changed here.">
-                            <input id="pf-email" className={`${inputClass} bg-brand-subtle text-brand-muted`} value={profile?.email ?? user?.email ?? ''} readOnly />
                         </Field>
                         <Note msg={saveMsg} />
                         <Button type="submit" size="sm" disabled={!dirty || saving}>
@@ -157,12 +164,13 @@ export default function AdminProfilePage() {
                         <Field label="Current password" htmlFor="pw-current">
                             <input id="pw-current" type="password" className={inputClass} value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
                         </Field>
-                        <Field label="New password" htmlFor="pw-new" hint="At least 8 characters.">
+                        <Field label="New password" htmlFor="pw-new" hint={PASSWORD_HELP}>
                             <input id="pw-new" type="password" className={inputClass} value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={8} required />
                         </Field>
                         <Field label="Confirm new password" htmlFor="pw-confirm">
                             <input id="pw-confirm" type="password" className={inputClass} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" minLength={8} required />
                         </Field>
+                        {next && <PasswordChecks value={next} confirm={confirm} />}
                         <Note msg={pwMsg} />
                         <Button type="submit" size="sm" disabled={pwBusy || !current || !next || !confirm}>
                             <KeyRound className="h-3.5 w-3.5" aria-hidden="true" /> {pwBusy ? 'Updating…' : 'Update password'}
@@ -170,7 +178,122 @@ export default function AdminProfilePage() {
                     </form>
                 </Card>
             </div>
+
+            {profile && (
+                <EmailChangeCard
+                    profile={profile}
+                    token={token}
+                    onChanged={(p) => {
+                        setProfile(p);
+                        if (user && token) setSession(token, { ...user, email: p.email });
+                    }}
+                />
+            )}
         </div>
+    );
+}
+
+/** Sign-in email: changed only after a code sent to the new address is entered. */
+function EmailChangeCard({ profile, token, onChanged }: { profile: AdminProfile; token: string | null; onChanged: (p: AdminProfile) => void }) {
+    const [editing, setEditing] = useState(false);
+    const [newEmail, setNewEmail] = useState('');
+    const [code, setCode] = useState('');
+    const [sent, setSent] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+    const [resendAt, setResendAt] = useState(0);
+    const resendIn = useCountdown(resendAt);
+
+    const reset = () => {
+        setEditing(false);
+        setNewEmail('');
+        setCode('');
+        setSent(false);
+    };
+
+    const send = async (e?: React.FormEvent) => {
+        e?.preventDefault();
+        setBusy(true);
+        setMsg(null);
+        try {
+            const r = await requestEmailChange(newEmail.trim(), token);
+            setSent(true);
+            setCode('');
+            setResendAt(Date.now() + r.resendAfterSeconds * 1000);
+            setMsg({ ok: true, text: r.via === 'log' ? 'Email sending is not configured: the code is in the API log.' : `We sent a 6-digit code to ${newEmail.trim()}.` });
+        } catch (err) {
+            setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not send the code' });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const confirm = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setBusy(true);
+        setMsg(null);
+        try {
+            const p = await confirmEmailChange(newEmail.trim(), code, token);
+            onChanged(p);
+            reset();
+            setMsg({ ok: true, text: `Your sign-in email is now ${p.email}.` });
+        } catch (err) {
+            setMsg({ ok: false, text: err instanceof Error ? err.message : 'That code did not work' });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Card className="mt-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <h2 className="flex items-center gap-2 text-sm font-bold text-brand-ink">
+                        <Mail className="h-4 w-4 text-brand-primary" aria-hidden="true" /> Sign-in email
+                    </h2>
+                    <p className="mt-1 text-sm text-brand-ink">{profile.email}</p>
+                    {profile.emailVerifiedAt && (
+                        <p className="mt-0.5 flex items-center gap-1 text-xs text-emerald-700">
+                            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" /> Verified {fmt(DATE, profile.emailVerifiedAt)}
+                        </p>
+                    )}
+                </div>
+                {!editing && (
+                    <Button variant="outline" size="sm" onClick={() => { setEditing(true); setMsg(null); }}>
+                        Change email
+                    </Button>
+                )}
+            </div>
+            {editing && (
+                <div className="mt-4 max-w-md space-y-3">
+                    {!sent ? (
+                        <form onSubmit={send} className="space-y-3">
+                            <Field label="New email" htmlFor="em-new" hint="We will send a code to this address to confirm it.">
+                                <input id="em-new" type="email" required className={inputClass} value={newEmail} onChange={(e) => setNewEmail(e.target.value)} autoComplete="email" />
+                            </Field>
+                            <div className="flex gap-2">
+                                <Button type="submit" size="sm" disabled={busy || !newEmail.trim()}>{busy ? 'Sending…' : 'Send code'}</Button>
+                                <Button type="button" variant="ghost" size="sm" onClick={reset}>Cancel</Button>
+                            </div>
+                        </form>
+                    ) : (
+                        <form onSubmit={confirm} className="space-y-3">
+                            <Field label={`Code sent to ${newEmail.trim()}`} htmlFor="em-code">
+                                <CodeInput id="em-code" value={code} onChange={setCode} disabled={busy} />
+                            </Field>
+                            <div className="flex flex-wrap gap-2">
+                                <Button type="submit" size="sm" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : 'Confirm new email'}</Button>
+                                <Button type="button" variant="outline" size="sm" onClick={() => send()} disabled={busy || resendIn > 0}>
+                                    {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
+                                </Button>
+                                <Button type="button" variant="ghost" size="sm" onClick={reset}>Cancel</Button>
+                            </div>
+                        </form>
+                    )}
+                </div>
+            )}
+            <div className="mt-3"><Note msg={msg} /></div>
+        </Card>
     );
 }
 

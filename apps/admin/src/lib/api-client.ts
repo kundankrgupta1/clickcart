@@ -493,6 +493,8 @@ export interface AdminProfile {
   warehouseId: string | null;
   isActive: boolean;
   lastLoginAt: string | null;
+  emailVerifiedAt?: string | null;
+  passwordChangedAt?: string | null;
   createdAt: string;
 }
 
@@ -505,7 +507,7 @@ export const updateAdminProfile = (body: { name?: string; phone?: string | null 
 export const changeAdminPassword = (
   body: { currentPassword: string; newPassword: string },
   token?: string | null,
-) => apiFetch<{ updated: true }>('/api/v1/admin/auth/change-password', { method: 'POST', body: JSON.stringify(body) }, token);
+) => apiFetch<{ updated: true; accessToken: string }>('/api/v1/admin/auth/change-password', { method: 'POST', body: JSON.stringify(body) }, token);
 
 // ---- Central admin accounts (SUPER_ADMIN only) ----
 
@@ -1201,3 +1203,114 @@ export const fetchPaymentReconciliation = (days: number, token?: string | null) 
   apiFetch<ReconciliationReport>(`/api/v1/admin/payments/reconciliation?days=${days}`, {}, token);
 export const fetchPaymentEvents = (limit: number, token?: string | null) =>
   apiFetch<PaymentEventView[]>(`/api/v1/admin/payments/events?limit=${limit}`, {}, token);
+
+// ---- Business registration (first run only) and account recovery ----
+
+export interface SetupStatus {
+  registered: boolean;
+  businessName: string | null;
+  setupTokenRequired: boolean;
+  /** 'log' means codes are printed in the API log (development without RESEND_API_KEY). */
+  emailDelivery: 'resend' | 'log' | 'unavailable';
+  verticals: { key: string; name: string }[];
+  constitutions: string[];
+}
+
+export interface OtpSent {
+  sent: boolean;
+  via?: 'resend' | 'log';
+  message?: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+}
+
+export interface BusinessAddressInput {
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
+export interface BusinessDetailsInput {
+  businessName: string;
+  legalName?: string;
+  username: string;
+  constitution?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  address: BusinessAddressInput;
+  gstin?: string;
+  website?: string;
+}
+
+export interface OnboardingInput {
+  admin: { name: string; email: string; phone: string; password: string };
+  emailVerificationToken: string;
+  business: BusinessDetailsInput;
+  enabledVerticals: string[];
+}
+
+const setupHeaders = (setupToken?: string) => (setupToken ? { 'x-setup-token': setupToken } : undefined);
+
+export const fetchSetupStatus = () => apiFetch<SetupStatus>('/api/v1/setup/status');
+
+export const sendSetupEmailOtp = (email: string, setupToken?: string) =>
+  apiFetch<OtpSent>('/api/v1/setup/email-otp', { ...json('POST', { email }), headers: setupHeaders(setupToken) });
+
+export const verifySetupEmailOtp = (email: string, code: string, setupToken?: string) =>
+  apiFetch<{ verified: true; verificationToken: string; expiresInSeconds: number }>('/api/v1/setup/email-otp/verify', {
+    ...json('POST', { email, code }),
+    headers: setupHeaders(setupToken),
+  });
+
+export const fetchUsernameSuggestion = (name: string) =>
+  apiFetch<{ username: string }>(`/api/v1/setup/username-suggestion?name=${encodeURIComponent(name)}`);
+
+export const checkUsername = (username: string) =>
+  apiFetch<{ username: string; available: boolean; problem: string | null }>(
+    `/api/v1/setup/username-check?username=${encodeURIComponent(username)}`,
+  );
+
+export const completeOnboarding = (body: OnboardingInput, setupToken?: string) =>
+  apiFetch<{ registered: true; email: string; username: string; businessName: string }>('/api/v1/setup/complete', {
+    ...json('POST', body),
+    headers: setupHeaders(setupToken),
+  });
+
+export const requestPasswordReset = (email: string) =>
+  apiFetch<OtpSent>('/api/v1/admin/auth/forgot-password', json('POST', { email }));
+
+export const verifyPasswordResetCode = (email: string, code: string) =>
+  apiFetch<{ verified: true; resetToken: string; expiresInSeconds: number }>('/api/v1/admin/auth/verify-reset-otp', json('POST', { email, code }));
+
+export const resetPasswordWithToken = (resetToken: string, newPassword: string) =>
+  apiFetch<{ reset: true; email: string }>('/api/v1/admin/auth/reset-password', json('POST', { resetToken, newPassword }));
+
+export const requestEmailChange = (newEmail: string, token?: string | null) =>
+  apiFetch<OtpSent>('/api/v1/admin/auth/me/email-otp', json('POST', { newEmail }), token);
+
+export const confirmEmailChange = (newEmail: string, code: string, token?: string | null) =>
+  apiFetch<AdminProfile>('/api/v1/admin/auth/me/email', json('POST', { newEmail, code }), token);
+
+export interface BusinessProfileView {
+  registered: boolean;
+  registeredAt: string | null;
+  businessName: string | null;
+  legalName: string | null;
+  username: string | null;
+  constitution: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  address: (BusinessAddressInput & { stateCode: string; country: 'IN' }) | null;
+  gstin: string | null;
+  pan: string | null;
+  website: string | null;
+  constitutions: string[];
+}
+
+export const fetchBusinessProfile = (token?: string | null) =>
+  apiFetch<BusinessProfileView>('/api/v1/admin/business-profile', {}, token);
+
+export const updateBusinessProfile = (body: BusinessDetailsInput, token?: string | null) =>
+  apiFetch<BusinessProfileView>('/api/v1/admin/business-profile', json('PUT', body), token);

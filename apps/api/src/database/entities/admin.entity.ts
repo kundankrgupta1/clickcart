@@ -23,6 +23,7 @@ import { Warehouse } from './warehouse.entity';
   `(role IN ('SUPER_ADMIN', 'ADMIN') AND warehouse_id IS NULL) OR ` +
     `(role NOT IN ('SUPER_ADMIN', 'ADMIN') AND warehouse_id IS NOT NULL)`,
 )
+@Index('uq_admins_phone', ['phone'], { unique: true, where: '"phone" IS NOT NULL' })
 export class Admin {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -38,8 +39,17 @@ export class Admin {
   @Column({ name: 'password_hash', type: 'varchar', length: 255, select: false })
   passwordHash: string;
 
+  /** Mobile in +91XXXXXXXXXX form; unique among staff when present. */
   @Column({ type: 'varchar', length: 40, nullable: true })
   phone: string | null;
+
+  /** When the email was proved by an OTP (onboarding or email change). */
+  @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true })
+  emailVerifiedAt: Date | null;
+
+  /** Sign-ins issued before this are refused (password change or reset). */
+  @Column({ name: 'password_changed_at', type: 'timestamptz', nullable: true })
+  passwordChangedAt: Date | null;
 
   @Column({ type: 'enum', enum: AdminRole })
   role: AdminRole;
