@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Length,
   Matches,
   MaxLength,
   Min,
@@ -162,6 +163,20 @@ export class VerifyPaymentDto {
   @ApiProperty()
   @IsObject()
   payload: Record<string, string>;
+}
+
+/** FR-PAY-008: the courier paid over the cash it collected for a COD order. */
+export class CodRemittanceDto {
+  @ApiProperty({ description: 'Amount remitted by the courier for this order, in paise' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  amountCents!: number;
+
+  @ApiProperty({ description: "The courier's remittance / bank reference" })
+  @IsString()
+  @Length(4, 80)
+  reference!: string;
 }
 
 export class UpdateOrderStatusDto {

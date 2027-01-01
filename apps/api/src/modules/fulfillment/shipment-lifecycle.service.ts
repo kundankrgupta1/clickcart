@@ -331,6 +331,10 @@ export class ShipmentLifecycleService {
     }
 
     s.shipmentStatus = next;
+    // FR-RET-001: the return window runs from the delivery.
+    if (next === ShipmentStatus.DELIVERED && !s.deliveredAt) {
+      s.deliveredAt = detail.at && !Number.isNaN(Date.parse(detail.at)) ? new Date(detail.at) : new Date();
+    }
     s.trackingEvents = [
       ...(s.trackingEvents ?? []),
       {

@@ -1460,3 +1460,171 @@ export async function fetchInvoiceSignatureUrl(token?: string | null): Promise<s
   if (!res.ok) return null;
   return URL.createObjectURL(await res.blob());
 }
+
+// ---- Returns, refunds, credit notes, COD (FR-RET-001, FR-PAY-008) ----
+
+export type ReturnStatus =
+  | 'REQUESTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'PICKUP_SCHEDULED'
+  | 'INSPECTED'
+  | 'REPLACEMENT_UNAVAILABLE'
+  | 'COMPLETED'
+  | 'CANCELLED';
+export type ReturnResolution = 'REFUND' | 'REPLACE';
+export type ReturnReason = 'DAMAGED' | 'DEFECTIVE' | 'WRONG_ITEM' | 'NOT_AS_DESCRIBED' | 'SIZE_FIT' | 'CHANGED_MIND' | 'OTHER';
+
+export interface ReturnItemView {
+  id: string;
+  orderItemId: string;
+  quantity: number;
+  restockedQty: number;
+  damagedQty: number;
+  rejectedQty: number;
+  refundCents: number;
+  productTitle: string;
+  sku: string;
+  variantAttributes: Record<string, string>;
+}
+
+export interface ReturnView {
+  id: string;
+  returnNumber: string;
+  orderId: string;
+  orderNumber: string | null;
+  customerName: string | null;
+  paymentProvider: string | null;
+  shipmentId: string;
+  shipmentNumber: string | null;
+  warehouseId: string;
+  status: ReturnStatus;
+  resolution: ReturnResolution;
+  reason: ReturnReason;
+  reasonLabel: string;
+  customerNote: string | null;
+  requestedBy: 'CUSTOMER' | 'ADMIN';
+  policyOverrideNote: string | null;
+  rejectionReason: string | null;
+  pickupCourierName: string | null;
+  pickupAwbNumber: string | null;
+  pickupTrackingUrl: string | null;
+  pickupAddress: Record<string, string> | null;
+  inspectedAt: string | null;
+  inspectionNote: string | null;
+  refundId: string | null;
+  replacement: { id: string; shipmentNumber: string; shipmentStatus: string; awbNumber: string | null; courierName: string | null } | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  items: ReturnItemView[];
+}
+
+export type RefundStatus = 'AWAITING_BANK_DETAILS' | 'READY' | 'SENDING' | 'PROCESSING' | 'PROCESSED' | 'FAILED' | 'CANCELLED';
+export type RefundMethod = 'RAZORPAY' | 'BANK_TRANSFER' | 'SANDBOX';
+
+export interface RefundView {
+  id: string;
+  refundNumber: string;
+  orderId: string;
+  orderNumber?: string | null;
+  customerName?: string | null;
+  returnRequestId: string | null;
+  reason: 'RETURN' | 'ORDER_CANCELLED' | 'PAID_AFTER_CANCELLATION';
+  method: RefundMethod;
+  status: RefundStatus;
+  amountCents: number;
+  gatewayPaymentId: string | null;
+  gatewayRefundId: string | null;
+  bankReference: string | null;
+  creditNoteId: string | null;
+  failureReason: string | null;
+  note: string | null;
+  sentAt: string | null;
+  processedAt: string | null;
+  createdAt: string;
+  accountName?: string | null;
+  bank?: { holderName: string; accountNumber: string; ifsc: string } | null;
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export const fetchReturns = (query: { status?: string; q?: string; page?: number }, token?: string | null) =>
+  apiFetch<Paged<ReturnView>>(`/api/v1/admin/returns${qs({ ...query })}`, {}, token);
+export const fetchOrderReturns = (orderId: string, token?: string | null) => apiFetch<ReturnView[]>(`/api/v1/admin/orders/${orderId}/returns`, {}, token);
+export const createAdminReturn = (
+  orderId: string,
+  body: { shipmentId: string; resolution: ReturnResolution; reason: ReturnReason; note?: string; overrideNote?: string; items: Array<{ orderItemId: string; quantity: number }> },
+  token?: string | null,
+) => apiFetch<ReturnView>(`/api/v1/admin/orders/${orderId}/returns`, json('POST', body), token);
+export const approveReturn = (id: string, note: string | undefined, token?: string | null) =>
+  apiFetch<ReturnView>(`/api/v1/admin/returns/${id}/approve`, json('POST', { note }), token);
+export const rejectReturn = (id: string, reason: string, token?: string | null) =>
+  apiFetch<ReturnView>(`/api/v1/admin/returns/${id}/reject`, json('POST', { reason }), token);
+export const scheduleReturnPickup = (id: string, body: { courierName: string; awbNumber: string; trackingUrl?: string }, token?: string | null) =>
+  apiFetch<ReturnView>(`/api/v1/admin/returns/${id}/pickup`, json('POST', body), token);
+export const inspectReturn = (
+  id: string,
+  body: { items: Array<{ returnItemId: string; restocked: number; damaged: number; rejected: number }>; note?: string },
+  token?: string | null,
+) => apiFetch<ReturnView>(`/api/v1/admin/returns/${id}/inspect`, json('POST', body), token);
+export const retryReplacement = (id: string, token?: string | null) => apiFetch<ReturnView>(`/api/v1/admin/returns/${id}/retry-replacement`, json('POST', {}), token);
+export const refundInstead = (id: string, token?: string | null) => apiFetch<ReturnView>(`/api/v1/admin/returns/${id}/refund-instead`, json('POST', {}), token);
+
+export const fetchRefunds = (query: { status?: string; method?: string; q?: string; page?: number }, token?: string | null) =>
+  apiFetch<Paged<RefundView>>(`/api/v1/admin/refunds${qs({ ...query })}`, {}, token);
+export const fetchRefund = (id: string, token?: string | null) => apiFetch<RefundView>(`/api/v1/admin/refunds/${id}`, {}, token);
+export const fetchOrderRefunds = (orderId: string, token?: string | null) => apiFetch<RefundView[]>(`/api/v1/admin/orders/${orderId}/refunds`, {}, token);
+export const refundCancelledOrder = (orderId: string, token?: string | null) => apiFetch<RefundView>(`/api/v1/admin/orders/${orderId}/refunds`, json('POST', {}), token);
+export const sendRefund = (id: string, token?: string | null) => apiFetch<RefundView>(`/api/v1/admin/refunds/${id}/send`, json('POST', {}), token);
+export const recordRefundBankTransfer = (id: string, reference: string, token?: string | null) =>
+  apiFetch<RefundView>(`/api/v1/admin/refunds/${id}/bank-transfer`, json('POST', { reference }), token);
+export const confirmRazorpayRefund = (id: string, gatewayRefundId: string, token?: string | null) =>
+  apiFetch<RefundView>(`/api/v1/admin/refunds/${id}/confirm-razorpay`, json('POST', { gatewayRefundId }), token);
+export const markRefundFailed = (id: string, note: string, token?: string | null) =>
+  apiFetch<RefundView>(`/api/v1/admin/refunds/${id}/mark-failed`, json('POST', { note }), token);
+export const cancelRefund = (id: string, note: string, token?: string | null) => apiFetch<RefundView>(`/api/v1/admin/refunds/${id}/cancel`, json('POST', { note }), token);
+
+export const recordCodRemittance = (orderId: string, body: { amountCents: number; reference: string }, token?: string | null) =>
+  apiFetch<Order>(`/api/v1/admin/orders/${orderId}/cod-remittance`, json('POST', body), token);
+
+export interface CreditNoteSummary {
+  id: string;
+  creditNoteNumber: string;
+  noteDate: string;
+  status: 'ISSUED' | 'CANCELLED';
+  reason: 'SALES_RETURN' | 'POST_SALE_ADJUSTMENT';
+  invoiceId: string;
+  invoiceNumber: string;
+  orderId: string;
+  orderNumber: string;
+  isB2b: boolean;
+  billTo: InvoiceParty;
+  placeOfSupplyCode: string;
+  intraState: boolean;
+  taxableCents: number;
+  cgstCents: number;
+  sgstCents: number;
+  utgstCents: number;
+  igstCents: number;
+  totalCents: number;
+  warnings: string[];
+  irnStatus: IrnStatus;
+  irn: string | null;
+  irnAckNo: string | null;
+}
+
+export const fetchCreditNotes = (query: { from?: string; to?: string; q?: string; page?: number }, token?: string | null) =>
+  apiFetch<Paged<CreditNoteSummary> & { totals: InvoiceListResult['totals'] }>(`/api/v1/admin/credit-notes${qs({ ...query })}`, {}, token);
+export const fetchOrderCreditNotes = (orderId: string, token?: string | null) => apiFetch<CreditNoteSummary[]>(`/api/v1/admin/orders/${orderId}/credit-notes`, {}, token);
+export const fetchCreditNoteEInvoiceJson = (id: string, token?: string | null) =>
+  apiFetch<{ creditNoteNumber: string; json: Record<string, unknown>; problems: string[] }>(`/api/v1/admin/credit-notes/${id}/e-invoice`, {}, token);
+export const recordCreditNoteIrn = (
+  id: string,
+  body: { response?: string; irn?: string; ackNo?: string; ackDate?: string; signedQrCode?: string },
+  token?: string | null,
+) => apiFetch<CreditNoteSummary>(`/api/v1/admin/credit-notes/${id}/irn`, json('PUT', body), token);

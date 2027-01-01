@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { DataSource, EntityManager, In } from 'typeorm';
 import {
   BusinessSettings,
+  CreditNote,
   GstRegistration,
   Invoice,
   InvoiceLine,
@@ -59,13 +60,15 @@ export class InvoiceService {
    * Issues the invoice for a parcel that is being dispatched. Runs in the caller's transaction.
    * Does nothing if the parcel already has one.
    */
-  async issueForShipment(m: EntityManager, shipmentId: string, opts: { actorAdminId?: string | null; at?: Date } = {}): Promise<Invoice> {
+  async issueForShipment(m: EntityManager, shipmentId: string, opts: { actorAdminId?: string | null; at?: Date } = {}): Promise<Invoice | null> {
     const existing = await m.findOne(Invoice, { where: { shipmentId } });
     if (existing) return existing;
 
     const shipment = await m.findOne(OrderShipment, { where: { id: shipmentId } });
     if (!shipment) throw new NotFoundException('Shipment not found');
     await assertWarehouseCanDispatch(m, shipment.warehouseId);
+    // FR-RET-001: a free replacement is covered by the original invoice; no new tax invoice (to be confirmed by a CA).
+    if (shipment.kind === 'REPLACEMENT') return null;
 
     const order = await m.findOne(Order, { where: { id: shipment.orderId } });
     if (!order) throw new NotFoundException('Order not found');
@@ -302,7 +305,11 @@ export class InvoiceService {
   /** For WMS: the invoice of a parcel in the caller's own warehouse. */
   async findForWarehouse(warehouseId: string, shipmentId: string) {
     const inv = await this.dataSource.getRepository(Invoice).findOne({ where: { shipmentId, warehouseId }, select: ['id'] });
-    if (!inv) throw new NotFoundException('This parcel has no invoice yet: it is issued when the parcel is dispatched');
+    if (!inv) {
+      const s = await this.dataSource.getRepository(OrderShipment).findOne({ where: { id: shipmentId, warehouseId }, select: ['id', 'kind'] });
+      if (s?.kind === 'REPLACEMENT') throw new NotFoundException('This is a free replacement parcel: it has no tax invoice of its own (the original invoice covers it)');
+      throw new NotFoundException('This parcel has no invoice yet: it is issued when the parcel is dispatched');
+    }
     return this.findWithLines({ id: inv.id });
   }
 
@@ -335,6 +342,8 @@ export class InvoiceService {
       }
       const clash = await m.findOne(Invoice, { where: { irn: parsed.irn }, select: ['id', 'invoiceNumber'] });
       if (clash && clash.id !== inv.id) throw new ConflictException(`This IRN is already recorded on ${clash.invoiceNumber}`);
+      const onNote = await m.findOne(CreditNote, { where: { irn: parsed.irn }, select: ['id', 'creditNoteNumber'] });
+      if (onNote) throw new ConflictException(`This IRN is already recorded on credit note ${onNote.creditNoteNumber}`);
       Object.assign(inv, {
         irn: parsed.irn,
         irnAckNo: parsed.ackNo,

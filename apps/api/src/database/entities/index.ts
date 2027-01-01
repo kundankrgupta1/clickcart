@@ -40,3 +40,7 @@ export * from './logistics-settings.entity';
 export * from './payment-event.entity';
 export * from './auth-otp.entity';
 export * from './invoice.entity';
+export * from './credit-note.entity';
+export * from './return-request.entity';
+export * from './refund.entity';
+export * from './customer-bank-account.entity';

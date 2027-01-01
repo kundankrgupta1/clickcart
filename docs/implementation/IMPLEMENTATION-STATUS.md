@@ -156,7 +156,7 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - Admin order status "Shipped" now needs an AWB on every parcel.
 - The Logistics page and the courier panel compile and load, but were not used in a browser.
 
-## Phase 6: checkout and payments (2026-12-31, not committed)
+## Phase 6: checkout and payments (2026-12-31, committed 30a507a)
 
 - **PAYMENT_PENDING order status.** Checkout now creates the order as PAYMENT_PENDING with its stock reserved. It becomes ORDER_PLACED only when the payment is confirmed. An admin can cancel a waiting order but cannot move it forward. Sales figures and reports leave these orders out. The confirmation email is sent when the payment is confirmed, not at checkout.
 - **Razorpay webhook** (`POST /api/v1/payments/razorpay/webhook`). The signature is checked over the exact body. Each event is applied once, keyed by `X-Razorpay-Event-Id` (or by a hash of the body if that header is missing).
@@ -187,7 +187,7 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - **Screens not tried in a browser.** The Payments page, the Orders badges and the storefront payment-pending messages compile and load, but nobody has used them.
 
 
-## Business registration, sign-in and password reset (2027-01-01, not committed)
+## Business registration, sign-in and password reset (2027-01-01, committed 96f6316)
 
 - **Login page redesigned** (split layout, responsive). "Get started / Register your business" shows only while no business is registered.
 - **Forgot password** on the login page: email, 6-digit code, new password. Admin panel only.
@@ -205,7 +205,7 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - **WMS has no self-service forgot password.**
 - **Screens not tried in a browser.** They compile and return HTTP 200.
 
-## Phase 7: GST tax invoices (2027-01-01, not committed)
+## Phase 7: GST tax invoices (2027-01-01, committed d1223e3)
 
 - **One tax invoice per parcel, issued at dispatch** inside the same transaction as the stock commit. This covers every dispatch path: admin order status, WMS dispatch and courier events. Issuing is idempotent per parcel. Parcels dispatched before Phase 7 have no invoice.
 - **Numbering.** `KE/26-27/00001`, gap-free per financial year (counter row locked in the dispatch transaction), restarting every 1 April (IST). The prefix is locked once an invoice exists in the year. The credit-note series `KE/CN/26-27/001` is defined for Phase 8.
@@ -228,3 +228,23 @@ Owner decisions (2026-12-30): **B1** yes, versioned migrations. **B2** listed pr
 - **Buyer GSTIN state vs delivery state.** Only a delivery address is collected. When the GSTIN's state differs, the e-invoice JSON reports it as a problem.
 - **The signature is not snapshotted.** A reprint uses the current image.
 - **Not reviewed by a tax professional** (shipping rate, provisional rate, layout, e-invoice mapping). **Screens not tried in a browser.**
+
+## Phase 8: returns, refunds, credit notes, Cash on Delivery (2027-01-01, not committed)
+
+- **Policy per product.** Return window (default 7 days after delivery), Returnable and Replaceable switches, and Allow Cash on Delivery (default off) in the product editor. All 240 products were set to 7 days, returnable, replaceable, COD off (old values kept).
+- **Customer.** On the order page, per delivered package: return for refund or replacement, reason, quantity, note; status of each request with the pickup AWB; refunds with their credit note; cancel before pickup. The product page states the policy.
+- **Admin.** New **Returns & Refunds** page: approve or reject, record the courier pickup, check the goods (sellable, damaged, rejected), retry a replacement or refund instead; refunds tab to send Razorpay refunds, resolve an unanswered one, pay COD refunds by bank transfer (bank details shown, UTR recorded) or withdraw. On Orders: raise a return for the customer (with a reason outside the policy), record COD cash, refund a cancelled paid order, free-replacement parcels labelled. Invoices page gains a **Credit notes** tab (PDF, e-invoice JSON type CRN, IRN).
+- **WMS.** New **Returns** page: receive and check returns for this warehouse.
+- **Cash on Delivery.** Offered at checkout only when every product allows it and the courier zone collects cash. COD orders are placed at once, never expire as unpaid, can be picked, packed and dispatched, and become paid when the admin records the courier's remittance. COD refunds go to the customer's bank account (name must match the account name; number encrypted).
+- **Refunds.** Always sent by an admin. Razorpay refunds use the Razorpay refund API (live keys only) and webhooks update them. An unanswered call stays "sending" so it is never paid twice. Cancelling a paid online order creates its refund.
+- **Credit notes.** Issued at inspection against the parcel's invoice, gap-free `KE/CN/26-27/001`, same PDF layout titled Credit Note, e-invoice JSON as CRN.
+
+### Known limits
+
+- **Razorpay refunds not tried against live Razorpay** (no live keys here). Only the sandbox path was run.
+- **Bank accounts are not verified** with the bank (no penny-drop). The admin checks before paying.
+- **`CUSTOMER_DATA_KEY`** must be set (a dev key was added to `apps/api/.env`); production needs its own secret key, and losing it makes saved accounts unreadable.
+- **No emails** for return or refund status (the order history shows them).
+- **Pickups are manual**; no courier reverse-pickup API.
+- **Tax treatment to confirm with a CA:** replacement parcels without a new invoice, the shipping credit rule, credit notes across financial years.
+- **Screens not tried in a browser.**

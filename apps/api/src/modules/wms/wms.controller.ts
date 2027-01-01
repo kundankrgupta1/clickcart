@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
 import { InvoiceService } from '../invoicing/invoice.service';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -27,6 +27,8 @@ import { CurrentStaff, WmsAccessGuard, WmsContext, WmsRoles } from './wms-access
 import { WmsFulfilmentService } from './wms-fulfilment.service';
 import { WmsInventoryService } from './wms-inventory.service';
 import { WmsStaffService } from './wms-staff.service';
+import { ReturnsService } from '../returns/returns.service';
+import { InspectReturnDto, ReturnQueryDto } from '../returns/returns.dto';
 
 /**
  * Warehouse Management System API. Every route is scoped to the caller's own warehouse
@@ -44,7 +46,30 @@ export class WmsController {
     private readonly staff: WmsStaffService,
     private readonly transfers: StockTransfersService,
     private readonly invoices: InvoiceService,
+    private readonly returns: ReturnsService,
   ) {}
+
+  // FR-RET-001: returns coming back to this warehouse (approved or with a pickup booked).
+  @Get('returns')
+  @WmsRoles(R.INVENTORY)
+  listReturns(@CurrentStaff() ctx: WmsContext, @Query() q: ReturnQueryDto) {
+    return this.returns.list({ ...q, status: q.status ?? 'APPROVED,PICKUP_SCHEDULED', warehouseId: ctx.warehouseId });
+  }
+
+  @Get('returns/:id')
+  @WmsRoles(R.INVENTORY)
+  async getReturn(@CurrentStaff() ctx: WmsContext, @Param('id', ParseUUIDPipe) id: string) {
+    const r = await this.returns.detail(id);
+    if (r.warehouseId !== ctx.warehouseId) throw new NotFoundException('Return not found in this warehouse');
+    return r;
+  }
+
+  @Post('returns/:id/inspect')
+  @WmsRoles(R.INVENTORY)
+  @ApiOperation({ summary: 'Receive and check a return: every unit restocked, damaged or rejected' })
+  inspectReturn(@CurrentStaff() ctx: WmsContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InspectReturnDto) {
+    return this.returns.inspect(id, dto, { adminId: ctx.adminId, warehouseId: ctx.warehouseId });
+  }
 
   @Get('me')
   @ApiOperation({ summary: 'Signed-in employee, role and warehouse' })

@@ -240,7 +240,7 @@ export async function createCheckoutOrder(
     customerEmail: string;
     customerName: string;
     shippingAddress: Order['shippingAddress'];
-    paymentProvider: 'RAZORPAY';
+    paymentProvider: 'RAZORPAY' | 'COD';
     currency: string;
     guestToken?: string;
     items: Array<{ variantId: string; quantity: number }>;
@@ -649,3 +649,99 @@ export async function fetchProductOffers(productId: string): Promise<ProductOffe
 }
 
 export const fetchGstStates = () => apiFetch<Array<{ code: string; name: string }>>('/api/v1/tax/states');
+
+// -------------------- RETURNS, REFUNDS, BANK ACCOUNT (FR-RET-001) --------------------
+
+export type ReturnReasonCode = 'DAMAGED' | 'DEFECTIVE' | 'WRONG_ITEM' | 'NOT_AS_DESCRIBED' | 'SIZE_FIT' | 'CHANGED_MIND' | 'OTHER';
+
+export interface ReturnLine {
+  orderItemId: string;
+  productTitle: string;
+  sku: string;
+  quantity: number;
+  isReplacement: boolean;
+  refund: boolean;
+  replace: boolean;
+  maxQuantity: number;
+  windowEndsAt: string | null;
+  blocked: string | null;
+}
+
+export interface CustomerReturn {
+  id: string;
+  returnNumber: string;
+  shipmentNumber: string | null;
+  status: string;
+  resolution: 'REFUND' | 'REPLACE';
+  reasonLabel: string;
+  rejectionReason: string | null;
+  pickupCourierName: string | null;
+  pickupAwbNumber: string | null;
+  pickupTrackingUrl: string | null;
+  inspectionNote: string | null;
+  replacement: { shipmentNumber: string; shipmentStatus: string } | null;
+  createdAt: string;
+  items: Array<{ id: string; productTitle: string; quantity: number; restockedQty: number; damagedQty: number; rejectedQty: number }>;
+}
+
+export interface CustomerRefund {
+  id: string;
+  refundNumber: string;
+  reason: string;
+  amountCents: number;
+  method: 'RAZORPAY' | 'BANK_TRANSFER' | 'SANDBOX';
+  status: 'AWAITING_BANK_DETAILS' | 'READY' | 'SENDING' | 'PROCESSING' | 'PROCESSED' | 'FAILED' | 'CANCELLED';
+  returnRequestId: string | null;
+  creditNoteId: string | null;
+  processedAt: string | null;
+  bankReference: string | null;
+  createdAt: string;
+}
+
+export interface CustomerReturnsView {
+  reasons: Record<ReturnReasonCode, string>;
+  parcels: Array<{ shipmentId: string; shipmentNumber: string; kind: 'ORDER' | 'REPLACEMENT'; status: string; deliveredAt: string | null; items: ReturnLine[] }>;
+  returns: CustomerReturn[];
+  refunds: CustomerRefund[];
+  paymentProvider: string;
+}
+
+export const fetchMyOrderReturns = (orderNumber: string, token: string) =>
+  apiFetch<CustomerReturnsView>(`/api/v1/orders/my/${encodeURIComponent(orderNumber)}/returns`, {}, token);
+
+export const requestReturn = (
+  orderNumber: string,
+  body: { shipmentId: string; resolution: 'REFUND' | 'REPLACE'; reason: ReturnReasonCode; note?: string; items: Array<{ orderItemId: string; quantity: number }> },
+  token: string,
+) => apiFetch<CustomerReturn>(`/api/v1/orders/my/${encodeURIComponent(orderNumber)}/returns`, { method: 'POST', body: JSON.stringify(body) }, token);
+
+export const cancelMyReturn = (orderNumber: string, id: string, token: string) =>
+  apiFetch<CustomerReturn>(`/api/v1/orders/my/${encodeURIComponent(orderNumber)}/returns/${id}/cancel`, { method: 'POST', body: '{}' }, token);
+
+export interface RefundBankAccount {
+  holderName: string;
+  accountMasked: string;
+  ifsc: string;
+  updatedAt: string;
+}
+
+export const fetchRefundBankAccount = (token: string) => apiFetch<RefundBankAccount | null>('/api/v1/customer/bank-account', {}, token);
+
+export const saveRefundBankAccount = (body: { holderName: string; accountNumber: string; confirmAccountNumber: string; ifsc: string }, token: string) =>
+  apiFetch<RefundBankAccount>('/api/v1/customer/bank-account', { method: 'PUT', body: JSON.stringify(body) }, token);
+
+/** Downloads a credit note PDF with the customer's token. */
+export async function downloadMyCreditNote(orderNumber: string, creditNoteId: string, token: string) {
+  const res = await fetch(`${API_BASE_URL}/api/v1/orders/my/${encodeURIComponent(orderNumber)}/credit-notes/${creditNoteId}/pdf`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error('Could not download the credit note. Please try again.');
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'CreditNote.pdf';
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

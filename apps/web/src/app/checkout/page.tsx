@@ -92,6 +92,14 @@ function CheckoutContent() {
 
   const shippingCents = deliverable ? delivery.estimate!.shippingChargeCents : null;
 
+  // FR-PAY-008: Cash on Delivery only when every product allows it and the courier collects cash at this PIN.
+  const codAvailable = deliverable && Boolean(delivery.estimate?.codAvailable);
+  const [payMethod, setPayMethod] = useState<'ONLINE' | 'COD'>('ONLINE');
+  useEffect(() => {
+    if (!codAvailable && payMethod === 'COD') setPayMethod('ONLINE');
+  }, [codAvailable, payMethod]);
+  const isCod = payMethod === 'COD' && !pending;
+
   // States with their GST codes: the delivery state decides CGST and SGST or IGST.
   const [states, setStates] = useState<Array<{ code: string; name: string }>>([]);
   useEffect(() => {
@@ -163,7 +171,7 @@ function CheckoutContent() {
               postalCode: postalCode.trim(),
               countryCode,
             },
-            paymentProvider: 'RAZORPAY',
+            paymentProvider: isCod ? 'COD' : 'RAZORPAY',
             currency: 'INR',
             items: items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
             couponCode: quote?.coupon.status === 'APPLIED' ? quote.coupon.code : undefined,
@@ -179,14 +187,14 @@ function CheckoutContent() {
           if (!(err instanceof TypeError)) checkoutKey.current = null;
           throw err;
         }));
-      setPending(placed);
       const { order, paymentIntent } = placed;
       if (!paymentIntent) {
-        // A retried checkout whose order is already paid or closed: show it.
+        // Cash on Delivery (nothing to pay now), or a retried checkout whose order is already paid or closed: show it.
         clearCart();
         router.push(`/orders/${order.orderNumber}`);
         return;
       }
+      setPending(placed);
       const p = paymentIntent.clientPayload;
 
       const proof =
@@ -455,25 +463,48 @@ function CheckoutContent() {
           <Card className="p-6">
             <h2 className="flex items-center gap-2 text-base font-bold text-brand-ink">
               <CreditCard className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-              2. Razorpay Payment Gateway (INR ₹)
+              2. Payment
             </h2>
-            <div className="mt-4 flex items-start gap-3 rounded-xl border border-brand-primary bg-blue-50/50 p-4 ring-1 ring-brand-primary">
-              <input
-                type="radio"
-                name="provider"
-                checked
-                readOnly
-                className="mt-1 accent-brand-primary"
-              />
-              <div>
-                <span className="block text-sm font-bold text-brand-ink">
-                  Razorpay Secure Checkout
+            <fieldset className="mt-4 space-y-3" disabled={Boolean(pending)}>
+              <legend className="sr-only">Payment method</legend>
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 ${payMethod === 'ONLINE' ? 'border-brand-primary bg-blue-50/50 ring-1 ring-brand-primary' : 'border-brand-border'}`}
+              >
+                <input
+                  type="radio"
+                  name="provider"
+                  checked={payMethod === 'ONLINE'}
+                  onChange={() => setPayMethod('ONLINE')}
+                  className="mt-1 accent-brand-primary"
+                />
+                <span>
+                  <span className="block text-sm font-bold text-brand-ink">Pay online (Razorpay)</span>
+                  <span className="text-xs text-brand-muted">Pay instantly in INR (₹) via UPI, Credit/Debit Cards, NetBanking, or Wallets.</span>
                 </span>
-                <span className="text-xs text-brand-muted">
-                  Pay instantly in INR (₹) via UPI, Credit/Debit Cards, NetBanking, or Wallets.
+              </label>
+              <label
+                className={`flex items-start gap-3 rounded-xl border p-4 ${!codAvailable ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} ${payMethod === 'COD' ? 'border-brand-primary bg-blue-50/50 ring-1 ring-brand-primary' : 'border-brand-border'}`}
+              >
+                <input
+                  type="radio"
+                  name="provider"
+                  checked={payMethod === 'COD'}
+                  disabled={!codAvailable}
+                  onChange={() => setPayMethod('COD')}
+                  className="mt-1 accent-brand-primary"
+                />
+                <span>
+                  <span className="block text-sm font-bold text-brand-ink">Cash on Delivery</span>
+                  <span className="text-xs text-brand-muted">
+                    {codAvailable
+                      ? 'Pay the courier in cash when your order arrives. Refunds on COD orders are paid to your bank account.'
+                      : !pinValid || !deliverable
+                        ? 'Enter a PIN code we deliver to, to see if Cash on Delivery is available.'
+                        : 'Not available for this order: one or more items, or this PIN code, do not allow Cash on Delivery.'}
+                  </span>
                 </span>
-              </div>
-            </div>
+              </label>
+            </fieldset>
           </Card>
         </div>
 
@@ -526,15 +557,19 @@ function CheckoutContent() {
               className="mt-6 w-full"
             >
               {submitting
-                ? 'Processing payment...'
-                : pending
+                ? isCod
+                  ? 'Placing order...'
+                  : 'Processing payment...'
+                : isCod
+                  ? `Place order: pay ${format(totalCents)} on delivery`
+                  : pending
                   ? `Pay ${format(pending.order.totalCents)}${pending.paymentIntent?.mode === 'sandbox' ? ' (test payment)' : ''}`
                   : `Pay ${format(totalCents)}`}
             </Button>
 
             <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-brand-muted">
               <ShieldCheck className="h-4 w-4 text-brand-trust" aria-hidden="true" />
-              30-day money-back return policy included
+              Free return pickup within each product's return window after delivery
             </p>
           </Card>
         </div>

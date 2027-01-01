@@ -15,6 +15,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Badge, Card, Skeleton } from '@/components/ui/primitives';
 import { formatMoney } from '@/lib/currency';
 import { formatDeliveryDate, formatDeliveryWindow } from '@/components/delivery/deliveryFormat';
+import { OrderReturnsSection } from '@/components/storefront/OrderReturnsSection';
 
 // Fixed locale + time zone so the server render and the browser produce identical text
 // (locale-default formatting differs between Node and the browser → hydration error).
@@ -62,7 +63,7 @@ export function OrderTrackingClient({
   orderNumber: string;
   initialOrder: PublicOrderTracking | null;
 }) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const [order, setOrder] = useState<Order | PublicOrderTracking | null>(initialOrder);
   const [checking, setChecking] = useState(!initialOrder);
   const [invoices, setInvoices] = useState<Record<string, { id: string; invoiceNumber: string }>>({});
@@ -126,7 +127,9 @@ export function OrderTrackingClient({
           <p className="mt-1 text-sm text-brand-muted">
             Placed on {formatIstDate(order.createdAt)} · Payment:{' '}
             <strong className="text-brand-ink">
-              {order.paymentProvider} ({order.paymentStatus})
+              {order.paymentProvider === 'COD'
+                ? `Cash on Delivery (${order.paymentStatus === 'PAID' ? 'paid' : order.paymentStatus === 'REFUNDED' ? 'refunded' : 'pay on delivery'})`
+                : `${order.paymentProvider} (${order.paymentStatus})`}
             </strong>
           </p>
         </div>
@@ -140,7 +143,12 @@ export function OrderTrackingClient({
         )}
         {order.status === 'CANCELLED' && order.paymentStatus === 'PAID' && (
           <p role="status" className="w-full rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Your payment arrived after this order had expired, so it was not processed. The amount will be refunded.
+            This order was cancelled after it was paid. The amount will be refunded to your original payment method.
+          </p>
+        )}
+        {full && full.paymentProvider === 'COD' && full.paymentStatus === 'PENDING' && order.status !== 'CANCELLED' && order.status !== 'DELIVERED' && (
+          <p role="status" className="w-full rounded-xl border border-brand-border bg-brand-subtle px-4 py-3 text-sm text-brand-ink">
+            Please keep <strong className="tabular-nums">{formatMoney(full.totalCents)}</strong> ready to pay the courier in cash when your order arrives.
           </p>
         )}
         {order.courierName && (
@@ -166,7 +174,7 @@ export function OrderTrackingClient({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="flex items-center gap-1.5 text-sm font-bold text-brand-ink">
                       <Package className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                      Package {idx + 1}
+                      {s.kind === 'REPLACEMENT' ? 'Free replacement' : `Package ${idx + 1}`}
                       {s.warehouse && <span className="font-medium text-brand-muted">· from {s.warehouse.city}</span>}
                     </p>
                     <Badge variant={s.shipmentStatus === 'DELIVERED' ? 'trust' : s.shipmentStatus === 'RTO' || s.shipmentStatus === 'CANCELLED' ? 'danger' : 'accent'}>
@@ -223,6 +231,8 @@ export function OrderTrackingClient({
           {invoiceError && <p className="mt-3 text-xs text-red-700">{invoiceError}</p>}
         </Card>
       )}
+
+      {full && token && <OrderReturnsSection orderNumber={order.orderNumber} token={token} accountName={user?.fullName ?? null} />}
 
       <Card className="mt-8 p-6 sm:p-8">
         <h2 className="text-base font-bold text-brand-ink">Fulfillment Progress</h2>

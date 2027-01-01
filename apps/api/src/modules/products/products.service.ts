@@ -305,7 +305,7 @@ export class ProductsService {
         highlights: dto.highlights ?? [],
         whatsInTheBox: dto.whatsInTheBox ?? [],
         aPlusContent: dto.aPlusContent ?? [],
-        returnPolicyDays: dto.returnPolicyDays ?? 30,
+        returnPolicyDays: dto.returnPolicyDays ?? 7,
         warrantySummary: dto.warrantySummary ?? null,
         hsnCode: dto.hsnCode?.trim() || null,
         gstRateBps: dto.gstRateBps ?? null,
@@ -397,7 +397,7 @@ export class ProductsService {
         highlights: dto.highlights ?? [],
         whatsInTheBox: dto.whatsInTheBox ?? [],
         aPlusContent: dto.aPlusContent ?? [],
-        returnPolicyDays: dto.returnPolicyDays ?? 30,
+        returnPolicyDays: dto.returnPolicyDays ?? existing.returnPolicyDays,
         warrantySummary: dto.warrantySummary ?? null,
         hsnCode: dto.hsnCode === undefined ? existing.hsnCode : dto.hsnCode?.trim() || null,
         gstRateBps: dto.gstRateBps === undefined ? existing.gstRateBps : dto.gstRateBps,
@@ -643,7 +643,7 @@ export class ProductsService {
     return candidate;
   }
 
-  /** Shipping profile columns from the DTO; on update, unspecified fields keep their value. */
+  /** Shipping, payment and return-policy columns from the DTO; on update, unspecified fields keep their value. */
   private shippingProfile(dto: CreateProductDto, existing?: Product) {
     return {
       deadWeightGrams: dto.deadWeightGrams ?? existing?.deadWeightGrams ?? 500,
@@ -651,7 +651,10 @@ export class ProductsService {
       breadthCm: dto.breadthCm ?? existing?.breadthCm ?? 15,
       heightCm: dto.heightCm ?? existing?.heightCm ?? 5,
       isFragile: dto.isFragile ?? existing?.isFragile ?? false,
-      codAllowed: dto.codAllowed ?? existing?.codAllowed ?? true,
+      // Owner decision 2027-01-01: COD off and returns + replacement on unless the admin says otherwise.
+      codAllowed: dto.codAllowed ?? existing?.codAllowed ?? false,
+      returnable: dto.returnable ?? existing?.returnable ?? true,
+      replaceable: dto.replaceable ?? existing?.replaceable ?? true,
       minPrepDays: dto.minPrepDays ?? existing?.minPrepDays ?? 1,
     };
   }

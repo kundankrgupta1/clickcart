@@ -6,6 +6,7 @@ import { PaymentProvider } from '../../database/entities/enums';
 import {
   CreatePaymentIntentInput,
   GatewayPayment,
+  GatewayRefund,
   PaymentGateway,
   PaymentGatewayMode,
   PaymentIntentResult,
@@ -109,6 +110,23 @@ export class RazorpayGateway implements PaymentGateway {
       amountRefundedCents: Number(p.amount_refunded ?? 0),
       currency: String(p.currency),
     }));
+  }
+
+  /**
+   * Razorpay POST /v1/payments/:id/refund (SDK payments.refund), normal speed, to the original
+   * payment method. `receipt` is our refund number. Live keys only: nothing is simulated here.
+   */
+  async refundPayment(paymentId: string, amountCents: number, opts: { receipt: string; notes?: Record<string, string> }): Promise<GatewayRefund> {
+    if (this.mode !== 'live' || !this.client) throw new ServiceUnavailableException('Razorpay live keys are not configured, so refunds cannot be sent');
+    const r = await this.client.payments.refund(paymentId, { amount: amountCents, speed: 'normal', receipt: opts.receipt, notes: opts.notes ?? {} });
+    return { id: String(r.id), paymentId: String(r.payment_id), amountCents: Number(r.amount ?? amountCents), status: String(r.status) };
+  }
+
+  /** Razorpay GET /v1/payments/:id/refunds/:refund_id (SDK payments.fetchRefund). */
+  async fetchRefund(paymentId: string, refundId: string): Promise<GatewayRefund> {
+    if (this.mode !== 'live' || !this.client) throw new ServiceUnavailableException('Razorpay live keys are not configured');
+    const r = await this.client.payments.fetchRefund(paymentId, refundId);
+    return { id: String(r.id), paymentId: String(r.payment_id), amountCents: Number(r.amount ?? 0), status: String(r.status) };
   }
 
   /**

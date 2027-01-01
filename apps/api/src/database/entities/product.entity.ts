@@ -81,8 +81,17 @@ export class Product {
   @Column({ name: 'a_plus_content', type: 'jsonb', default: () => "'[]'::jsonb" })
   aPlusContent: APlusBlock[];
 
-  @Column({ name: 'return_policy_days', type: 'int', default: 30 })
+  /** FR-RET-001: days after delivery in which a return or replacement can be requested. */
+  @Column({ name: 'return_policy_days', type: 'int', default: 7 })
   returnPolicyDays: number;
+
+  /** FR-RET-001: the customer may return it for a refund within the window. */
+  @Column({ type: 'boolean', default: true })
+  returnable: boolean;
+
+  /** FR-RET-001: the customer may ask for the same item again instead of a refund. */
+  @Column({ type: 'boolean', default: true })
+  replaceable: boolean;
 
   @Column({ name: 'warranty_summary', type: 'varchar', length: 200, nullable: true })
   warrantySummary: string | null;
@@ -127,7 +136,7 @@ export class Product {
   isFragile: boolean;
 
   /** Product-level COD switch. COD is offered only if this AND the courier allow it. */
-  @Column({ name: 'cod_allowed', type: 'boolean', default: true })
+  @Column({ name: 'cod_allowed', type: 'boolean', default: false })
   codAllowed: boolean;
 
   /** Warehouse handling/packing buffer added on top of courier transit days. */

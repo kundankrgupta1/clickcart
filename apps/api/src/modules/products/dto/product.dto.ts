@@ -214,11 +214,22 @@ export class CreateProductDto {
   @Type(() => APlusBlockDto)
   aPlusContent?: APlusBlockDto[];
 
-  @ApiPropertyOptional({ default: 30 })
+  @ApiPropertyOptional({ default: 7, description: 'Days after delivery the customer may ask for a return or replacement' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(90)
   returnPolicyDays?: number;
+
+  @ApiPropertyOptional({ default: true, description: 'The customer may return it for a refund' })
+  @IsOptional()
+  @IsBoolean()
+  returnable?: boolean;
+
+  @ApiPropertyOptional({ default: true, description: 'The customer may ask for a replacement' })
+  @IsOptional()
+  @IsBoolean()
+  replaceable?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -283,7 +294,7 @@ export class CreateProductDto {
   @IsBoolean()
   isFragile?: boolean;
 
-  @ApiPropertyOptional({ default: true, description: 'Allow Cash on Delivery for this product' })
+  @ApiPropertyOptional({ default: false, description: 'Allow Cash on Delivery for this product' })
   @IsOptional()
   @IsBoolean()
   codAllowed?: boolean;

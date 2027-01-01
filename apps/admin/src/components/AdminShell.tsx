@@ -26,6 +26,7 @@ import {
     FileUp,
     CreditCard,
     ReceiptText,
+    RotateCcw,
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -48,6 +49,7 @@ const NAV_ITEMS: Array<{ href: string; label: string; icon: typeof KeyRound; sup
     { href: '/warehouse-stock', label: 'Warehouse Stock', icon: Boxes },
     { href: '/orders', label: 'Orders & Delivery', icon: Truck },
     { href: '/logistics', label: 'Logistics & Couriers', icon: Truck },
+    { href: '/returns', label: 'Returns & Refunds', icon: RotateCcw },
     { href: '/payments', label: 'Payments & Reconciliation', icon: CreditCard },
     { href: '/invoices', label: 'Invoices (GST)', icon: ReceiptText },
     { href: '/reports', label: 'Sales Reports (CSV/PDF)', icon: FileSpreadsheet },

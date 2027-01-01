@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrdersService } from './orders.service';
-import { CreateOrderDto, QuoteDto, UpdateOrderStatusDto, VerifyPaymentDto } from './dto/order.dto';
+import { CodRemittanceDto, CreateOrderDto, QuoteDto, UpdateOrderStatusDto, VerifyPaymentDto } from './dto/order.dto';
 import { ManualCourierDto, ManualShipmentStatusDto } from './dto/shipment-admin.dto';
 import { JwtAuthGuard, OptionalJwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CentralAdminOnly } from '../../common/decorators/roles.decorator';
@@ -87,6 +87,13 @@ export class OrdersController {
     @CurrentAdmin() admin: AuthAdminPayload,
   ) {
     return this.ordersService.updateStatus(id, dto, admin.sub);
+  }
+
+  @Post('admin/orders/:id/cod-remittance')
+  @CentralAdminOnly()
+  @ApiOperation({ summary: 'Admin: record the cash the courier collected and paid over for a delivered COD order' })
+  codRemittance(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CodRemittanceDto, @CurrentAdmin() admin: AuthAdminPayload) {
+    return this.ordersService.recordCodRemittance(id, dto, admin.sub);
   }
 
   @Put('admin/shipments/:id/courier')

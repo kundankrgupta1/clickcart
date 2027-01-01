@@ -9,10 +9,11 @@ import { WmsFulfilmentService } from './wms-fulfilment.service';
 import { WmsInventoryService } from './wms-inventory.service';
 import { WmsStaffService } from './wms-staff.service';
 import { InvoicingModule } from '../invoicing/invoicing.module';
+import { ReturnsModule } from '../returns/returns.module';
 
 /** Per-warehouse operations (receiving → stock → pick → pack → dispatch) and staff. */
 @Module({
-  imports: [FulfillmentModule, OrdersModule, StockTransfersModule, InvoicingModule],
+  imports: [FulfillmentModule, OrdersModule, StockTransfersModule, InvoicingModule, ReturnsModule],
   controllers: [WmsController, WmsAdminController],
   providers: [WmsAccessGuard, WmsFulfilmentService, WmsInventoryService, WmsStaffService],
 })

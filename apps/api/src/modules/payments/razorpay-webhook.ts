@@ -20,7 +20,7 @@ export function sha256Hex(data: Buffer | string): string {
 /** The webhook event types this API acts on; everything else is recorded as IGNORED. */
 export const PAID_EVENTS = new Set(['payment.captured', 'order.paid']);
 export const FAILED_EVENTS = new Set(['payment.failed']);
-export const REFUND_EVENTS = new Set(['refund.processed']);
+export const REFUND_EVENTS = new Set(['refund.processed', 'refund.failed']);
 
 /** The fields of a Razorpay event that reconciliation needs. Nothing personal is kept. */
 export interface NormalizedPaymentEvent {
@@ -36,6 +36,9 @@ export interface NormalizedPaymentEvent {
   amountRefundedCents: number | null;
   /** refund.processed: this refund's amount, paise. */
   refundCents: number | null;
+  /** refund.*: Razorpay refund id (rfnd_...) and its status. */
+  refundId: string | null;
+  refundStatus: string | null;
   /** payment.failed: Razorpay's short reason, for the timeline. */
   errorDescription: string | null;
 }
@@ -61,6 +64,8 @@ export function normalizeRazorpayEvent(body: unknown): NormalizedPaymentEvent | 
     paymentStatus: str(payment?.status, 20),
     amountRefundedCents: int(payment?.amount_refunded),
     refundCents: int(refund?.amount),
+    refundId: str(refund?.id),
+    refundStatus: str(refund?.status, 20),
     errorDescription: str(payment?.error_description, 200),
   };
 }

@@ -26,12 +26,12 @@ export interface ShippingAddressSnapshot {
   countryCode: string;
 }
 
-export type PaymentConfirmedVia = 'CLIENT_CALLBACK' | 'WEBHOOK';
+export type PaymentConfirmedVia = 'CLIENT_CALLBACK' | 'WEBHOOK' | 'COD_REMITTANCE';
 /** Something about this payment needs a person: money taken for a cancelled order, or a wrong amount. */
 export type PaymentIssue = 'PAID_AFTER_CANCELLATION' | 'AMOUNT_MISMATCH';
 
 @Entity('orders')
-@Check('chk_orders_payment_confirmed_via', "\"payment_confirmed_via\" IS NULL OR \"payment_confirmed_via\" IN ('CLIENT_CALLBACK', 'WEBHOOK')")
+@Check('chk_orders_payment_confirmed_via', "\"payment_confirmed_via\" IS NULL OR \"payment_confirmed_via\" IN ('CLIENT_CALLBACK', 'WEBHOOK', 'COD_REMITTANCE')")
 @Check('chk_orders_payment_issue', "\"payment_issue\" IS NULL OR \"payment_issue\" IN ('PAID_AFTER_CANCELLATION', 'AMOUNT_MISMATCH')")
 export class Order {
   @PrimaryGeneratedColumn('uuid')
@@ -127,6 +127,17 @@ export class Order {
 
   @Column({ name: 'payment_issue', type: 'varchar', length: 30, nullable: true })
   paymentIssue: PaymentIssue | null;
+
+  /** FR-RET-001: total refunded so far (processed refunds), paise. */
+  @Column({ name: 'refunded_cents', type: 'int', default: 0 })
+  refundedCents: number;
+
+  /** FR-PAY-008: COD cash the courier remitted, when the admin recorded it. */
+  @Column({ name: 'cod_collected_cents', type: 'int', nullable: true })
+  codCollectedCents: number | null;
+
+  @Column({ name: 'cod_remittance_ref', type: 'varchar', length: 80, nullable: true })
+  codRemittanceRef: string | null;
 
   @Column({ name: 'courier_name', type: 'varchar', length: 100, nullable: true })
   courierName: string | null;

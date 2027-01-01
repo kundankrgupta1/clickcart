@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, MoreThanOrEqual } from 'typeorm';
-import { Order, OrderStatus, PaymentEvent, PaymentProvider, PaymentStatus } from '../../database/entities';
+import { Order, OrderStatus, PaymentEvent, PaymentProvider, PaymentStatus, Refund } from '../../database/entities';
 import { ORDER_STAGE } from '../fulfillment/shipment-lifecycle.service';
 import { GatewayPayment } from '../payments/payment-gateway.interface';
 import { PaymentGatewayRegistry } from '../payments/payment-gateway.registry';
@@ -16,7 +16,9 @@ export type ReconciliationIssueKind =
   | 'CAPTURED_NOT_RECORDED'
   | 'PAID_NOT_CAPTURED'
   | 'CAPTURED_AMOUNT_DIFFERS'
-  | 'GATEWAY_LOOKUP_FAILED';
+  | 'GATEWAY_LOOKUP_FAILED'
+  | 'COD_NOT_REMITTED'
+  | 'REFUND_PENDING';
 
 export interface ReconciliationIssue {
   kind: ReconciliationIssueKind;
@@ -64,8 +66,11 @@ export class PaymentReconciliationService {
       issues.push({ kind, severity, orderNumber: o?.orderNumber ?? null, orderId: o?.id ?? null, message });
 
     const ttl = this.expiry.ttlMinutes;
+    // FR-RET-001: refunds not yet with the customer (any age), and which orders already have one.
+    const openRefunds = await this.dataSource.getRepository(Refund).find({ where: {}, order: { createdAt: 'ASC' } });
+    const refundedOrders = new Set(openRefunds.filter((r) => r.status !== 'CANCELLED').map((r) => r.orderId));
     for (const o of orders) {
-      if (o.paymentIssue === 'PAID_AFTER_CANCELLATION') {
+      if (o.paymentIssue === 'PAID_AFTER_CANCELLATION' && !refundedOrders.has(o.id)) {
         add(o, 'PAID_AFTER_CANCELLATION', 'action', `Paid ${rupees(o.totalCents)} after the order was cancelled: refund the customer.`);
       }
       if (o.paymentIssue === 'AMOUNT_MISMATCH') {
@@ -82,7 +87,12 @@ export class PaymentReconciliationService {
       ) {
         add(o, 'STUCK_PAYMENT_PENDING', 'check', `Unpaid for more than ${ttl + 10} minutes but not expired: is the expiry job running?`);
       }
+      // FR-PAY-008: Cash on Delivery is collected on delivery and recorded when the courier remits it.
+      if (o.paymentProvider === PaymentProvider.COD && o.status === OrderStatus.DELIVERED && o.paymentStatus !== PaymentStatus.PAID && o.paymentStatus !== PaymentStatus.REFUNDED) {
+        add(o, 'COD_NOT_REMITTED', o.updatedAt < new Date(now.getTime() - 10 * 86_400_000) ? 'action' : 'check', `Delivered with Cash on Delivery (${rupees(o.totalCents)}), but the courier's remittance is not recorded yet.`);
+      }
       if (
+        o.paymentProvider !== PaymentProvider.COD &&
         o.status !== OrderStatus.CANCELLED &&
         ORDER_STAGE[o.status] > ORDER_STAGE[OrderStatus.ORDER_PLACED] &&
         o.paymentStatus !== PaymentStatus.PAID &&
@@ -90,6 +100,13 @@ export class PaymentReconciliationService {
       ) {
         add(o, 'FULFILLED_WITHOUT_PAYMENT', 'action', `Order is ${o.status.replace(/_/g, ' ').toLowerCase()} but payment is ${o.paymentStatus.toLowerCase()}.`);
       }
+    }
+
+    for (const r of openRefunds) {
+      if (['PROCESSED', 'CANCELLED'].includes(r.status)) continue;
+      const o = orders.find((x) => x.id === r.orderId) ?? null;
+      const what = r.status === 'AWAITING_BANK_DETAILS' ? 'waiting for the customer\'s bank details' : r.status === 'SENDING' ? 'sent, Razorpay\'s answer not known: check Razorpay before anything else' : r.status.toLowerCase();
+      issues.push({ kind: 'REFUND_PENDING', severity: r.status === 'SENDING' || r.status === 'FAILED' ? 'action' : 'check', orderNumber: o?.orderNumber ?? null, orderId: r.orderId, message: `Refund ${r.refundNumber} of ${rupees(r.amountCents)} is ${what}.` });
     }
 
     const events = await this.dataSource.getRepository(PaymentEvent).find({ where: { receivedAt: MoreThanOrEqual(from) } });

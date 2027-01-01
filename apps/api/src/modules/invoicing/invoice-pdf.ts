@@ -9,6 +9,8 @@ export interface InvoicePdfOptions {
   signature: { data: Buffer; mime: string } | null;
   /** "ORIGINAL FOR RECIPIENT", "DUPLICATE FOR TRANSPORTER", ... */
   copyLabel?: string;
+  /** Credit notes print with their own title and labels, and the invoice they reverse. */
+  document?: { title: string; numberLabel: string; dateLabel: string; extraMeta?: [string, string][] };
 }
 
 const INK = '#0f172a';
@@ -34,7 +36,7 @@ export async function renderInvoicePdf(inv: Invoice, lines: InvoiceLine[], opts:
   const qr = inv.irnStatus === 'REGISTERED' && inv.irnSignedQr ? await QRCode.toBuffer(inv.irnSignedQr, { errorCorrectionLevel: 'M', margin: 1, width: 300 }) : null;
 
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Tax Invoice ${inv.invoiceNumber}`, Author: inv.seller.name } });
+    const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `${opts.document?.title ?? 'Tax Invoice'} ${inv.invoiceNumber}`, Author: inv.seller.name } });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -54,7 +56,7 @@ export async function renderInvoicePdf(inv: Invoice, lines: InvoiceLine[], opts:
     if (contact) doc.text(contact, { width: W * 0.62 });
     const headerBottom = doc.y;
 
-    doc.font('Helvetica-Bold').fontSize(16).fillColor(INK).text('TAX INVOICE', L + W * 0.62, 36, { width: W * 0.38, align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(16).fillColor(INK).text((opts.document?.title ?? 'Tax Invoice').toUpperCase(), L + W * 0.62, 36, { width: W * 0.38, align: 'right' });
     doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(opts.copyLabel ?? 'ORIGINAL FOR RECIPIENT', { width: W * 0.38, align: 'right' });
     if (inv.status === 'CANCELLED') doc.font('Helvetica-Bold').fillColor('#b91c1c').text('CANCELLED', { width: W * 0.38, align: 'right' });
 
@@ -64,8 +66,9 @@ export async function renderInvoicePdf(inv: Invoice, lines: InvoiceLine[], opts:
 
     // ---------------------------------------------------------------- meta
     const meta: [string, string][] = [
-      ['Invoice No.', inv.invoiceNumber],
-      ['Invoice Date', istDateTime(inv.invoiceDate)],
+      [opts.document?.numberLabel ?? 'Invoice No.', inv.invoiceNumber],
+      [opts.document?.dateLabel ?? 'Invoice Date', istDateTime(inv.invoiceDate)],
+      ...(opts.document?.extraMeta ?? []),
       ['Order No.', inv.orderNumber],
       ['Order Date', istDateTime(inv.orderDate)],
       ['Place of Supply', stateLabel(inv.placeOfSupplyCode)],
@@ -184,7 +187,7 @@ export async function renderInvoicePdf(inv: Invoice, lines: InvoiceLine[], opts:
       y += 13;
     }
     doc.rect(tx, y, tw, 20).fill(FILL);
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(INK).text('Invoice total', tx + 4, y + 5, { width: tw * 0.5 });
+    doc.font('Helvetica-Bold').fontSize(10).fillColor(INK).text(opts.document ? 'Total credited' : 'Invoice total', tx + 4, y + 5, { width: tw * 0.5 });
     doc.text(`Rs. ${formatRupees(inv.totalCents)}`, tx + tw * 0.5, y + 5, { width: tw * 0.5 - 4, align: 'right' });
     y += 26;
 

@@ -69,8 +69,11 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
     initialProduct?.compareAtCents ? (initialProduct.compareAtCents / 100).toFixed(2) : '',
   );
   const [returnPolicyDays, setReturnPolicyDays] = useState(
-    initialProduct?.returnPolicyDays ?? 30,
+    initialProduct?.returnPolicyDays ?? 7,
   );
+  // FR-RET-001 (owner decision 2027-01-01): returns and replacement on by default, set per product.
+  const [returnable, setReturnable] = useState(initialProduct?.returnable ?? true);
+  const [replaceable, setReplaceable] = useState(initialProduct?.replaceable ?? true);
   const [warrantySummary, setWarrantySummary] = useState(
     initialProduct?.warrantySummary || '1 Year Manufacturer Warranty',
   );
@@ -85,7 +88,7 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
     breadthCm: initialProduct?.breadthCm ?? 15,
     heightCm: initialProduct?.heightCm ?? 5,
     isFragile: initialProduct?.isFragile ?? false,
-    codAllowed: initialProduct?.codAllowed ?? true,
+    codAllowed: initialProduct?.codAllowed ?? false,
     minPrepDays: initialProduct?.minPrepDays ?? 1,
   });
   const volumetricKg = (Number(shipping.lengthCm) * Number(shipping.breadthCm) * Number(shipping.heightCm)) / 5000;
@@ -302,6 +305,8 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
         .map((s) => s.trim())
         .filter(Boolean),
       returnPolicyDays,
+      returnable,
+      replaceable,
       warrantySummary,
       hsnCode: hsnCode.trim() || null,
       gstRateBps: gstSlab === '' ? null : Number(gstSlab),
@@ -904,15 +909,27 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="prod-ret" className="block text-xs font-semibold text-brand-muted">
-                  Return Window (days)
+                  Return / replacement window (days after delivery)
                 </label>
                 <input
                   id="prod-ret"
                   type="number"
+                  min={0}
+                  max={90}
                   value={returnPolicyDays}
                   onChange={(e) => setReturnPolicyDays(Number(e.target.value))}
                   className="mt-1 h-10 w-full rounded-lg border border-brand-border px-3 text-sm"
                 />
+                <div className="mt-2 flex flex-wrap gap-4 text-sm font-medium text-brand-ink">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={returnable} onChange={(e) => setReturnable(e.target.checked)} className="h-4 w-4 accent-brand-primary" />
+                    Returnable (refund)
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={replaceable} onChange={(e) => setReplaceable(e.target.checked)} className="h-4 w-4 accent-brand-primary" />
+                    Replaceable
+                  </label>
+                </div>
               </div>
               <div>
                 <label htmlFor="prod-war" className="block text-xs font-semibold text-brand-muted">
@@ -1025,7 +1042,7 @@ export function ProductEditorForm({ initialProduct }: { initialProduct?: Product
                   onChange={(e) => setShipping({ ...shipping, codAllowed: e.target.checked })}
                   className="h-4 w-4 accent-brand-primary"
                 />
-                Allow COD
+                Allow Cash on Delivery
               </label>
               <label className="flex items-center gap-2 self-end pb-2 text-sm font-medium text-brand-ink">
                 <input

@@ -49,6 +49,8 @@ export enum OrderStatus {
 
 export enum PaymentProvider {
   RAZORPAY = 'RAZORPAY',
+  /** Cash on delivery (FR-PAY-008): no gateway; the courier collects and remits the cash. */
+  COD = 'COD',
 }
 
 export enum PaymentStatus {

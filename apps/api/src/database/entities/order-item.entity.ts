@@ -27,6 +27,10 @@ export class OrderItem {
   @JoinColumn({ name: 'shipment_id' })
   shipment: OrderShipment | null;
 
+  /** FR-RET-001: set on a free replacement line; the original line it replaces. */
+  @Column({ name: 'replacement_of_item_id', type: 'uuid', nullable: true })
+  replacementOfItemId: string | null;
+
   /** Warehouse the line was allocated to (snapshot; survives shipment edits). */
   @Column({ name: 'warehouse_id', type: 'uuid', nullable: true })
   warehouseId: string | null;

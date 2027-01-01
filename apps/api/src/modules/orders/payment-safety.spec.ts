@@ -55,7 +55,7 @@ describe('OrdersService.verifyPayment (FR-PAY-001, FR-PAY-002)', () => {
     const repo = { findOne: jest.fn(async () => ({ ...db.rows[0], items: [], statusHistory: [], shipments: [] })) };
     const notifier = { sendStatusEmail: jest.fn(async () => true) };
     const payments = new PaymentConfirmationService(db.dataSource as never, notifier as never, { get: () => '' } as never);
-    const svc = new OrdersService(db.dataSource as never, repo as never, registry as never, notifier as never, null as never, null as never, null as never, null as never, null as never, payments);
+    const svc = new OrdersService(db.dataSource as never, repo as never, registry as never, notifier as never, null as never, null as never, null as never, null as never, null as never, payments, null as never);
     return { svc, db, gateway, notifier };
   }
 

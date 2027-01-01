@@ -274,6 +274,9 @@ export function footerLines(footer: string | null, jurisdiction: string | null):
 export interface EInvoiceSource {
   invoiceNumber: string;
   invoiceDate: Date;
+  /** INV (default) or CRN for a credit note, which must name the invoice it reverses. */
+  docType?: 'INV' | 'CRN';
+  precedingDoc?: { number: string; date: Date };
   seller: InvoiceSeller;
   billTo: InvoiceParty;
   shipTo: InvoiceParty;
@@ -364,7 +367,8 @@ export function eInvoiceJson(src: EInvoiceSource): { json: Record<string, unknow
   const json: Record<string, unknown> = {
     Version: '1.1',
     TranDtls: { TaxSch: 'GST', SupTyp: 'B2B', RegRev: 'N', IgstOnIntra: 'N' },
-    DocDtls: { Typ: 'INV', No: src.invoiceNumber, Dt: istDate(src.invoiceDate) },
+    DocDtls: { Typ: src.docType ?? 'INV', No: src.invoiceNumber, Dt: istDate(src.invoiceDate) },
+    ...(src.precedingDoc ? { RefDtls: { PrecDocDtls: [{ InvNo: src.precedingDoc.number, InvDt: istDate(src.precedingDoc.date) }] } } : {}),
     SellerDtls: {
       Gstin: src.seller.gstin,
       LglNm: cut(src.seller.legalName, 100),

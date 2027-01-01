@@ -177,6 +177,18 @@ export class OrderShipment {
   @Column({ name: 'tracking_events', type: 'jsonb', default: () => "'[]'::jsonb" })
   trackingEvents: ShipmentTrackingEvent[];
 
+  /** FR-RET-001: when the parcel was delivered; the return window counts from here. */
+  @Column({ name: 'delivered_at', type: 'timestamptz', nullable: true })
+  deliveredAt: Date | null;
+
+  /** ORDER: bought goods. REPLACEMENT: free replacement for an accepted return (no tax invoice). */
+  @Column({ type: 'varchar', length: 12, default: 'ORDER' })
+  kind: 'ORDER' | 'REPLACEMENT';
+
+  /** REPLACEMENT parcels: the return they replace. */
+  @Column({ name: 'return_request_id', type: 'uuid', nullable: true })
+  returnRequestId: string | null;
+
   @OneToMany(() => OrderItem, (item) => item.shipment)
   items: OrderItem[];
 

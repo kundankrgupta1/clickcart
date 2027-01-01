@@ -47,6 +47,7 @@ import { checkAdminTransition } from './order-transitions';
 import { PricingService, Quote } from '../promotions/pricing.service';
 import { BusinessSettingsService } from '../business/business-settings.service';
 import { checkGstin } from '../taxation/gst-engine';
+import { RefundService } from '../returns/refund.service';
 
 /** FR-INVC-001: optional B2B details from checkout. Both or neither; the GSTIN must pass its checksum. */
 export function checkBuyerGstin(gstinRaw?: string | null, nameRaw?: string | null): { gstin: string; businessName: string } | null {
@@ -89,6 +90,7 @@ export class OrdersService {
     private readonly business: BusinessSettingsService,
     private readonly pricing: PricingService,
     private readonly payments: PaymentConfirmationService,
+    private readonly refunds: RefundService,
   ) {}
 
   /**
@@ -101,12 +103,12 @@ export class OrdersService {
     const pincode = dto.postalCode?.trim() ?? '';
     const lines: Array<{ key: string; variant: ProductVariant & { product: Product }; quantity: number; warehouseId: string | null }> = [];
     let shippingCents = 0;
-    let delivery: { deliverable: boolean; message: string; pincode: string } | null = null;
+    let delivery: { deliverable: boolean; message: string; pincode: string; codAvailable: boolean } | null = null;
     const notForSale: string[] = [];
 
     if (isValidIndianPincode(pincode)) {
       const plan = await this.planner.plan(pincode, dto.items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })));
-      delivery = { deliverable: plan.deliverable, message: plan.message, pincode };
+      delivery = { deliverable: plan.deliverable, message: plan.message, pincode, codAvailable: plan.codAvailable };
       if (plan.deliverable) {
         shippingCents = plan.shippingCents;
         plan.shipments.forEach((s) => s.lines.forEach((l, i) => lines.push({ key: `${l.variant.id}:${s.warehouse.id}:${i}`, variant: l.variant, quantity: l.quantity, warehouseId: s.warehouse.id })));
@@ -190,8 +192,10 @@ export class OrdersService {
     }
     const buyer = checkBuyerGstin(dto.buyerGstin, dto.buyerBusinessName);
 
-    const gateway = this.paymentRegistry.getGateway(dto.paymentProvider ?? PaymentProvider.RAZORPAY);
-    if (gateway.mode === 'unavailable') {
+    // FR-PAY-008: Cash on Delivery only where every product allows it and the courier zone collects cash.
+    const isCod = dto.paymentProvider === PaymentProvider.COD;
+    const gateway = isCod ? null : this.paymentRegistry.getGateway(dto.paymentProvider ?? PaymentProvider.RAZORPAY);
+    if (gateway && gateway.mode === 'unavailable') {
       throw new ServiceUnavailableException('Online payment is not configured, so orders cannot be placed right now.');
     }
 
@@ -243,6 +247,14 @@ export class OrdersService {
       }
       if (notForSale.length) {
         throw new BadRequestException(`These items are no longer sold: ${[...new Set(notForSale)].join(', ')}. Remove them from your cart to continue.`);
+      }
+      if (isCod && !plan.codAvailable) {
+        const noCod = [...new Set(plan.shipments.flatMap((s) => s.lines).filter((l) => !l.variant.product.codAllowed).map((l) => l.variant.product.title))];
+        throw new BadRequestException(
+          noCod.length
+            ? `Cash on Delivery is not available for: ${noCod.join(', ')}. Pay online, or remove these items.`
+            : `Cash on Delivery is not available for PIN code ${deliveryPincode}. Please pay online.`,
+        );
       }
 
       const productIds = [...new Set(plan.shipments.flatMap((s) => s.lines.map((l) => l.variant.productId)))];
@@ -303,7 +315,8 @@ export class OrdersService {
           shippingDiscountCents: quote.totals.shippingDiscountCents,
           promotionSnapshot: quote.applied,
           totalCents,
-          status: OrderStatus.PAYMENT_PENDING,
+          // COD: confirmed at once; the cash is collected by the courier and recorded on remittance.
+          status: isCod ? OrderStatus.ORDER_PLACED : OrderStatus.PAYMENT_PENDING,
           paymentProvider: dto.paymentProvider ?? PaymentProvider.RAZORPAY,
           paymentStatus: PaymentStatus.PENDING,
           estimatedDeliveryAt: plan.estimate ? new Date(`${plan.estimate.latestDate}T12:00:00Z`) : null,
@@ -399,11 +412,10 @@ export class OrdersService {
         OrderStatusHistory,
         manager.create(OrderStatusHistory, {
           orderId: savedOrder.id,
-          status: OrderStatus.PAYMENT_PENDING,
+          status: isCod ? OrderStatus.ORDER_PLACED : OrderStatus.PAYMENT_PENDING,
           note:
-            plan.shipments.length > 1
-              ? `Order received, waiting for payment. Stock reserved; ships in ${plan.shipments.length} packages for ${productIds.length} product(s).`
-              : 'Order received, waiting for payment. Stock reserved.',
+            (isCod ? 'Order placed with Cash on Delivery. Stock reserved' : 'Order received, waiting for payment. Stock reserved') +
+            (plan.shipments.length > 1 ? `; ships in ${plan.shipments.length} packages for ${productIds.length} product(s).` : '.'),
           location: `Fulfilment: ${cities.join(', ')}`.slice(0, 160),
           notifiedEmail: false,
         }),
@@ -435,6 +447,14 @@ export class OrdersService {
 
     if (!createdOrder) return this.replayCheckout(idem!, userId!, gateway);
 
+    if (!gateway) {
+      // Cash on Delivery: no online payment; the confirmation email goes out now.
+      await this.notifier
+        .sendStatusEmail(createdOrder, OrderStatus.ORDER_PLACED, 'Order placed with Cash on Delivery. Please keep the amount ready for the courier.')
+        .catch(() => false);
+      return { order: await this.findOrderForCustomer(createdOrder.orderNumber, userId), paymentIntent: null as PaymentIntentResult | null, replayed: false };
+    }
+
     const paymentIntent = await gateway.createPaymentIntent({
       orderNumber: createdOrder.orderNumber,
       amountCents: createdOrder.totalCents,
@@ -464,7 +484,7 @@ export class OrdersService {
   }
 
   /** The same Idempotency-Key again: the first request's order (and its payment, if still unpaid). */
-  private async replayCheckout(idem: { scope: string; key: string; hash: string }, userId: string, gateway: PaymentGateway) {
+  private async replayCheckout(idem: { scope: string; key: string; hash: string }, userId: string, gateway: PaymentGateway | null) {
     const row = await this.dataSource.getRepository(CheckoutRequest).findOne({ where: { scope: idem.scope, idempotencyKey: idem.key } });
     if (row && row.requestSha256 !== idem.hash) {
       throw new UnprocessableEntityException('This Idempotency-Key was already used for a different checkout. Start a new checkout.');
@@ -473,7 +493,7 @@ export class OrdersService {
     if (!order) throw new ConflictException('This checkout is still being processed. Try again in a moment.');
 
     let paymentIntent: PaymentIntentResult | null = null;
-    if (order.status === OrderStatus.PAYMENT_PENDING && order.paymentStatus !== PaymentStatus.PAID) {
+    if (gateway && order.status === OrderStatus.PAYMENT_PENDING && order.paymentStatus !== PaymentStatus.PAID) {
       if (!order.paymentReference) {
         // The first attempt saved the order but could not reach the gateway: try again now.
         const fresh = await gateway.createPaymentIntent({
@@ -597,6 +617,7 @@ export class OrdersService {
         deliveryDateIsEstimate: true,
         dispatchedAt: sh.dispatchedAt,
         trackingEvents: sh.trackingEvents,
+        kind: sh.kind,
         warehouse: sh.warehouse ? { city: sh.warehouse.city, state: sh.warehouse.state } : null,
       })),
     };
@@ -651,7 +672,7 @@ export class OrdersService {
       if (!locked) {
         throw new NotFoundException('Order not found');
       }
-      const check = checkAdminTransition(locked.status, dto.status, locked.paymentStatus);
+      const check = checkAdminTransition(locked.status, dto.status, locked.paymentStatus, locked.paymentProvider === PaymentProvider.COD);
       if (!check.ok) {
         throw new BadRequestException(check.reason);
       }
@@ -667,6 +688,8 @@ export class OrdersService {
         trackingNumber: dto.trackingNumber,
         actorAdminId,
       });
+      // FR-RET-001: a paid online order that is cancelled gets a refund for the admin to send.
+      if (dto.status === OrderStatus.CANCELLED) await this.refunds.createForCancellation(manager, locked, actorAdminId ?? null);
       return locked;
     });
 
@@ -687,6 +710,39 @@ export class OrdersService {
       relations: ORDER_RELATIONS,
       order: { statusHistory: { createdAt: 'ASC' }, shipments: { shipmentNumber: 'ASC' } },
     });
+  }
+
+  /**
+   * FR-PAY-008: the courier collected the cash on delivery and paid it over. Only for a delivered
+   * COD order, once, for the exact order total (a short remittance is settled with the courier first).
+   */
+  async recordCodRemittance(orderId: string, dto: { amountCents: number; reference: string }, actorAdminId: string) {
+    const reference = dto.reference?.trim() ?? '';
+    if (!/^[A-Za-z0-9/_-]{4,80}$/.test(reference)) throw new BadRequestException('Enter the remittance reference (4 to 80 letters, digits, / _ or -)');
+    await this.dataSource.transaction(async (m) => {
+      const order = await m.findOne(Order, { where: { id: orderId }, lock: { mode: 'pessimistic_write' } });
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.paymentProvider !== PaymentProvider.COD) throw new BadRequestException('This order was not placed with Cash on Delivery');
+      if (order.paymentStatus === PaymentStatus.PAID || order.paymentStatus === PaymentStatus.REFUNDED) throw new ConflictException('The cash for this order is already recorded');
+      if (order.status !== OrderStatus.DELIVERED) throw new BadRequestException('Cash is collected on delivery: record it once the order is delivered');
+      if (dto.amountCents !== order.totalCents) {
+        throw new BadRequestException(`The order total is ₹${(order.totalCents / 100).toFixed(2)}; the courier remitted ₹${(dto.amountCents / 100).toFixed(2)}. Settle the difference with the courier first.`);
+      }
+      Object.assign(order, {
+        paymentStatus: PaymentStatus.PAID,
+        paidAt: new Date(),
+        paymentConfirmedVia: 'COD_REMITTANCE',
+        codCollectedCents: dto.amountCents,
+        codRemittanceRef: reference,
+      });
+      await m.save(Order, order);
+      await m.save(
+        OrderStatusHistory,
+        m.create(OrderStatusHistory, { orderId: order.id, status: order.status, note: `Cash on Delivery received from the courier (ref ${reference}).`.slice(0, 255), notifiedEmail: false }),
+      );
+      void actorAdminId;
+    });
+    return this.ordersRepo.findOne({ where: { id: orderId }, relations: ORDER_RELATIONS, order: { statusHistory: { createdAt: 'ASC' }, shipments: { shipmentNumber: 'ASC' } } });
   }
 
   /**

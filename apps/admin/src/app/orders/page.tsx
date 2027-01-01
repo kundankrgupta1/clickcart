@@ -1,5 +1,6 @@
 'use client';
 
+import { OrderReturnsPanel } from '@/components/OrderReturnsPanel';
 import { ShipmentLogisticsPanel } from '@/components/ShipmentLogisticsPanel';
 import { Button } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/primitives';
@@ -153,7 +154,7 @@ export default function AdminOrdersPage() {
                                         <Badge variant="accent">{order.status.replace(/_/g, ' ')}</Badge>
                                         <Badge variant={order.paymentStatus === 'PAID' ? 'trust' : 'warning'}>
                                             {order.paymentProvider} · {order.paymentStatus}
-                                            {order.paymentConfirmedVia ? ` · ${order.paymentConfirmedVia === 'WEBHOOK' ? 'webhook' : 'checkout'}` : ''}
+                                            {order.paymentConfirmedVia ? ` · ${order.paymentConfirmedVia === 'WEBHOOK' ? 'webhook' : order.paymentConfirmedVia === 'COD_REMITTANCE' ? 'COD remittance' : 'checkout'}` : ''}
                                         </Badge>
                                         {order.paymentIssue && (
                                             <Badge variant="danger">
@@ -185,7 +186,10 @@ export default function AdminOrdersPage() {
                                         {order.shipments!.map((s) => (
                                             <li key={s.id} className="rounded-lg border border-brand-border bg-brand-subtle/50 p-3 text-xs">
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <span className="font-mono font-bold text-brand-ink">{s.shipmentNumber}</span>
+                                                    <span className="font-mono font-bold text-brand-ink">
+                                                        {s.shipmentNumber}
+                                                        {s.kind === 'REPLACEMENT' && <Badge variant="warning" className="ml-1.5">Free replacement</Badge>}
+                                                    </span>
                                                     <span className="flex gap-1">
                                                         <Badge variant={s.shipmentStatus === 'DELIVERED' ? 'trust' : s.shipmentStatus === 'RTO' || s.shipmentStatus === 'CANCELLED' ? 'danger' : 'accent'}>
                                                             {s.shipmentStatus.replace(/_/g, ' ')}
@@ -243,6 +247,8 @@ export default function AdminOrdersPage() {
                                     </ul>
                                 </div>
                             )}
+
+                            <OrderReturnsPanel order={order} token={token} onChanged={(msg) => void reloadAfter({ type: 'ok', msg })} />
 
                             {(order.shipments?.length ?? 0) > 0 && (
                                 <p className="mt-4 text-[11px] text-brand-muted">

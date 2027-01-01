@@ -474,11 +474,24 @@ export function ProductDetailClient({ initialProduct }: { initialProduct: Produc
           <div className="mt-6 grid grid-cols-1 gap-3 rounded-xl border border-brand-border p-4 text-xs sm:grid-cols-3">
             <div className="flex items-center gap-2 text-brand-ink">
               <Truck className="h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />
-              <span>Fast delivery from the nearest warehouse</span>
+              <span>
+                Fast delivery from the nearest warehouse
+                <span className="block text-brand-muted">{product.codAllowed ? 'Cash on Delivery available where the courier offers it' : 'Pay online (no Cash on Delivery)'}</span>
+              </span>
             </div>
             <div className="flex items-center gap-2 text-brand-ink">
               <RotateCcw className="h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />
-              <span>{product.returnPolicyDays}-Day Free Returns</span>
+              {/* FR-RET-001: what the admin set for this product; the window runs from delivery. */}
+              <span>
+                {(() => {
+                  const ret = product.returnable !== false;
+                  const rep = product.replaceable !== false;
+                  const days = product.returnPolicyDays;
+                  if (!days || (!ret && !rep)) return 'Not returnable or replaceable';
+                  const what = ret && rep ? 'Free return or replacement' : ret ? 'Free return (no replacement)' : 'Replacement only (no refund)';
+                  return `${what} within ${days} day${days === 1 ? '' : 's'} of delivery`;
+                })()}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-brand-ink">
               <Lock className="h-4 w-4 shrink-0 text-brand-trust" aria-hidden="true" />

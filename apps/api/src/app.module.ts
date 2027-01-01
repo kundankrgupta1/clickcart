@@ -26,6 +26,7 @@ import { TaxationModule } from './modules/taxation/taxation.module';
 import { PromotionsModule } from './modules/promotions/promotions.module';
 import { StockTransfersModule } from './modules/stock-transfers/stock-transfers.module';
 import { ProductImportModule } from './modules/product-import/product-import.module';
+import { ReturnsModule } from './modules/returns/returns.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { ProductImportModule } from './modules/product-import/product-import.mod
     PromotionsModule,
     StockTransfersModule,
     ProductImportModule,
+    ReturnsModule,
     AuthModule,
     CategoriesModule,
     ProductsModule,

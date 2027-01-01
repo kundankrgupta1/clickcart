@@ -5,6 +5,7 @@ import {
   Order,
   OrderShipment,
   OrderStatus,
+  PaymentProvider,
   PaymentStatus,
   ShipmentStatus,
   WarehouseInventory,
@@ -43,7 +44,7 @@ export class WmsFulfilmentService {
     const byStatus: Array<{ status: ShipmentStatus; count: string }> = await this.dataSource.query(
       `SELECT s.shipment_status AS status, COUNT(*) AS count
          FROM order_shipments s JOIN orders o ON o.id = s.order_id
-        WHERE s.warehouse_id = $1 AND o.payment_status = $2
+        WHERE s.warehouse_id = $1 AND (o.payment_status = $2 OR o.payment_provider = 'COD')
           AND s.shipment_status IN ('PENDING','PICKING','PICKED','PACKED')
         GROUP BY s.shipment_status`,
       [w, PaymentStatus.PAID],
@@ -61,7 +62,7 @@ export class WmsFulfilmentService {
     const [oldest] = await this.dataSource.query(
       `SELECT MIN(s.created_at) AS oldest
          FROM order_shipments s JOIN orders o ON o.id = s.order_id
-        WHERE s.warehouse_id = $1 AND o.payment_status = $2 AND s.shipment_status = 'PENDING'`,
+        WHERE s.warehouse_id = $1 AND (o.payment_status = $2 OR o.payment_provider = 'COD') AND s.shipment_status = 'PENDING'`,
       [w, PaymentStatus.PAID],
     );
     const [stock] = await this.dataSource.query(
@@ -118,7 +119,7 @@ export class WmsFulfilmentService {
       ])
       .leftJoinAndSelect('s.items', 'i')
       .where('s.warehouseId = :w', { w: ctx.warehouseId })
-      .andWhere('o.paymentStatus = :paid', { paid: PaymentStatus.PAID })
+      .andWhere("(o.paymentStatus = :paid OR o.paymentProvider = 'COD')", { paid: PaymentStatus.PAID })
       .andWhere('s.shipmentStatus IN (:...statuses)', { statuses });
 
     if (query.q?.trim()) {
@@ -175,7 +176,7 @@ export class WmsFulfilmentService {
       where: { id: shipmentId, warehouseId: ctx.warehouseId },
       relations: ['items', 'order'],
     });
-    if (!s || s.order.paymentStatus !== PaymentStatus.PAID) {
+    if (!s || (s.order.paymentStatus !== PaymentStatus.PAID && s.order.paymentProvider !== PaymentProvider.COD)) {
       throw new NotFoundException('Shipment not found in this warehouse');
     }
 
@@ -252,7 +253,7 @@ export class WmsFulfilmentService {
          JOIN order_shipments s ON s.id = i.shipment_id
          JOIN orders o ON o.id = s.order_id
          LEFT JOIN warehouse_inventory inv ON inv.warehouse_id = s.warehouse_id AND inv.variant_id = i.variant_id
-        WHERE s.warehouse_id = $1 AND o.payment_status = $2
+        WHERE s.warehouse_id = $1 AND (o.payment_status = $2 OR o.payment_provider = 'COD')
           AND s.shipment_status IN ('PENDING', 'PICKING')
         GROUP BY i.variant_id, i.sku, i.product_title, i.variant_attributes, inv.shelf_location
         ORDER BY inv.shelf_location NULLS LAST, i.sku`,
@@ -384,7 +385,7 @@ export class WmsFulfilmentService {
   /** Inside the step's transaction: refuse work on unpaid or cancelled orders (rolls back). */
   private async assertWorkable(manager: EntityManager, orderId: string) {
     const order = await manager.findOne(Order, { where: { id: orderId } });
-    if (!order || order.paymentStatus !== PaymentStatus.PAID) {
+    if (!order || (order.paymentStatus !== PaymentStatus.PAID && order.paymentProvider !== PaymentProvider.COD)) {
       throw new BadRequestException('This order is not paid yet; do not process it');
     }
     if (order.status === OrderStatus.CANCELLED) {

@@ -19,9 +19,9 @@ const label = (s: string) => s.replace(/_/g, ' ').toLowerCase();
  *   or by cancelling; an admin can neither set it nor move an unpaid order forward,
  * - CANCELLED only from PAYMENT_PENDING, ORDER_PLACED or PACKED; after dispatch it is a return, not a cancellation,
  * - otherwise forward only (skipping steps is fine: the shipment cascade fills them in),
- * - moving forward needs a PAID order.
+ * - moving forward needs a PAID order, or a Cash on Delivery order (paid to the courier on delivery).
  */
-export function checkAdminTransition(from: OrderStatus, to: OrderStatus, payment: PaymentStatus): TransitionCheck {
+export function checkAdminTransition(from: OrderStatus, to: OrderStatus, payment: PaymentStatus, cashOnDelivery = false): TransitionCheck {
   if (from === to) return { ok: true };
   if (TERMINAL_ORDER_STATUSES.has(from)) {
     return { ok: false, reason: `This order is already ${label(from)} and can no longer change status` };
@@ -40,7 +40,7 @@ export function checkAdminTransition(from: OrderStatus, to: OrderStatus, payment
   if (ORDER_STAGE[to] < ORDER_STAGE[from]) {
     return { ok: false, reason: `An order cannot move back from ${label(from)} to ${label(to)}` };
   }
-  if (payment !== PaymentStatus.PAID) {
+  if (payment !== PaymentStatus.PAID && !cashOnDelivery) {
     return { ok: false, reason: `Payment for this order is ${label(payment)}; it can only be ${label(to)} after payment` };
   }
   return { ok: true };

@@ -221,3 +221,23 @@ All run on this machine; none needs a browser.
   - an upload to the real IRP;
   - printing on paper;
   - a review by a tax professional.
+
+## Phase 8 returns, refunds, COD (2027-01-01)
+
+- **Unit.** return-rules spec, 18 tests (window, eligibility, transitions, name match, IFSC and account checks, credit-note maths, rounding). Full API suite: 249/249.
+- **Integration** (`scratchpad/p9/phase8-integration.ts`, one rolled-back transaction): 68/68. It covers:
+  - backfilled product policy; COD refused for a non-COD product; quote reports COD;
+  - COD order placed at once, confirmation email, not expired, dispatched and delivered unpaid, reconciliation flag, short remittance refused, remittance recorded once;
+  - no return before delivery; customer scoping; not-returnable refused; quantity held by open returns;
+  - approve, fake-looking AWB refused, pickup, no customer cancel after pickup, other warehouse refused, every unit counted;
+  - stock: sellable and damaged buckets, quarantine clear;
+  - credit note in the KE/CN series, amounts, tax split, no shipping for a partial return, PDF, customer scoping;
+  - sandbox refund processed, order refunded total, return completed; sandbox refused in production;
+  - replacement parcel (-R1, free, reserved, linked), no credit note, dispatched without an invoice, replacement line replace-only;
+  - 7-day window, admin override with reason, all units rejected;
+  - COD return: bank-transfer refund waits for bank details, full seller-fault refund includes shipping, name match, account and IFSC checks, encryption at rest, admin sees the account, UTR recorded, order REFUNDED;
+  - cancellation refund, no duplicate, reconciliation lists it, none for unpaid orders, withdrawal;
+  - customer cancel and admin reject; lists and WMS scoping; nothing left after rollback.
+- **HTTP** on the dev servers: new API routes return 401 without a token; admin `/returns`, `/invoices`, `/orders`, `/products/new` and web `/checkout`, order and product pages return 200; the product page shows the new policy text.
+- **Type checks.** API, admin, web and WMS clean, apart from stale `.next` type files for removed admin pages.
+- **Not run:** the screens in a browser; a live Razorpay refund; a real courier pickup; a CA review.

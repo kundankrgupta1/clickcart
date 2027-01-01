@@ -11,6 +11,8 @@ import {
   PaymentEventSource,
   PaymentProvider,
   PaymentStatus,
+  Refund,
+  ReturnRequest,
 } from '../../database/entities';
 import {
   FAILED_EVENTS,
@@ -259,8 +261,32 @@ export class PaymentConfirmationService {
       return { outcome: 'APPLIED', order, confirmed: false, message: 'Payment attempt failed' };
     }
 
-    // refund.processed: Phase 8 builds refunds; here the gateway's word is recorded.
-    const refunded = ev.amountRefundedCents ?? ev.refundCents ?? 0;
+    // FR-RET-001: a refund we sent (matched by its Razorpay refund id) follows Razorpay's answer.
+    const ours = ev.refundId
+      ? await manager.findOne(Refund, { where: { gatewayRefundId: ev.refundId }, lock: { mode: 'pessimistic_write' } })
+      : null;
+    if (ev.eventType === 'refund.failed') {
+      if (!ours) return { outcome: 'IGNORED', order, confirmed: false, message: `Refund ${ev.refundId ?? '?'} failed; it was not sent from this system` };
+      if (ours.status !== 'PROCESSED' && ours.status !== 'FAILED') {
+        ours.status = 'FAILED';
+        ours.failureReason = 'Razorpay reported the refund as failed. Send it again or pay it by bank transfer.';
+        await manager.save(Refund, ours);
+        await this.history(manager, order, order.status, `Refund ${ours.refundNumber} of ${rupees(ours.amountCents)} failed at Razorpay.`);
+      }
+      return { outcome: 'APPLIED', order, confirmed: false, message: 'Refund failed' };
+    }
+    if (ours && ours.status !== 'PROCESSED') {
+      ours.status = 'PROCESSED';
+      ours.processedAt = new Date();
+      ours.failureReason = null;
+      await manager.save(Refund, ours);
+      order.refundedCents = (order.refundedCents ?? 0) + ours.amountCents;
+      await manager.save(Order, order);
+      if (ours.returnRequestId) await manager.update(ReturnRequest, { id: ours.returnRequestId, status: 'INSPECTED' }, { status: 'COMPLETED' });
+    }
+
+    // refund.processed: the gateway's running total is recorded.
+    const refunded = Math.max(ev.amountRefundedCents ?? ev.refundCents ?? 0, order.refundedCents ?? 0);
     if (order.paymentStatus !== PaymentStatus.PAID && order.paymentStatus !== PaymentStatus.REFUNDED) {
       return { outcome: 'IGNORED', order, confirmed: false, message: 'Refund for an order that is not paid' };
     }

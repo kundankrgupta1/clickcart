@@ -135,3 +135,16 @@ Migration `1798797255176-InvoicesPhase7` (applied after the backup `clickcart-20
 - **`business_settings`** gains invoice_prefix (default INV; backfilled KE), invoice_jurisdiction (backfilled from the registered city: Gopalganj), invoice_footer, e_invoicing_enabled (false), invoice_signature (bytea, not selected by default), its MIME type and update time.
 - **`orders`** gains buyer_gstin and buyer_business_name.
 - **Down** drops everything added.
+
+### Phase 8: returns, refunds, credit notes, COD (2027-01-01)
+
+Migration `1798807732265-ReturnsPhase8` (applied after the backup `clickcart-2027-01-01T-before-phase8`). Additive, with two controlled backfills:
+
+- **New `return_requests`** (return_number, order, parcel, warehouse, user, status, resolution, reason, notes, who asked, policy override note, decision, rejection reason, pickup courier/AWB/tracking, inspection, replacement parcel, refund) and **`return_request_items`** (quantity, restocked, damaged, rejected, refund; check: the counts never exceed the quantity).
+- **New `refunds`** (refund_number, order, return, reason, method RAZORPAY/BANK_TRANSFER/SANDBOX, status, amount > 0, gateway payment and refund ids (unique), bank account, bank reference (unique), credit note, failure reason, admins, times).
+- **New `credit_notes`** and **`credit_note_lines`**, shaped like invoices, with the invoice they reverse (FK, restrict) and the e-invoice fields. Numbered from `document_series` (series CREDIT_NOTE).
+- **New `customer_bank_accounts`** (one per user; holder name, encrypted account number, last 4, IFSC).
+- **`products`**: returnable, replaceable (default true); default return_policy_days 7 and cod_allowed false. **Backfill 1:** the old values of all 240 products are copied to `phase8_product_policy_before`, then every product is set to 7 days, returnable, replaceable, COD off.
+- **`order_shipments`**: delivered_at, kind (ORDER/REPLACEMENT), return_request_id. **Backfill 2:** delivered_at from the last DELIVERED tracking event (else updated_at).
+- **`order_items`**: replacement_of_item_id. **`orders`**: refunded_cents, cod_collected_cents, cod_remittance_ref; payment provider COD; payment_confirmed_via allows COD_REMITTANCE.
+- **Down** refuses while COD orders exist, restores the product values from the backup table, and drops everything added.

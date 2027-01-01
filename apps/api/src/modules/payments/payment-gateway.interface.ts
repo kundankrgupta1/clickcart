@@ -30,6 +30,15 @@ export interface GatewayPayment {
   currency: string;
 }
 
+/** A refund as the gateway reports it (FR-RET-001). */
+export interface GatewayRefund {
+  id: string;
+  paymentId: string;
+  amountCents: number;
+  /** Razorpay: pending | processed | failed. */
+  status: string;
+}
+
 export interface PaymentGateway {
   readonly provider: PaymentProvider;
   readonly mode: PaymentGatewayMode;
@@ -43,4 +52,8 @@ export interface PaymentGateway {
   intentFor(reference: string, amountCents: number, currency: string): PaymentIntentResult;
   /** Live only: the payments the gateway holds for this gateway order. */
   fetchOrderPayments?(reference: string): Promise<GatewayPayment[]>;
+  /** Live only: refund part or all of a captured payment to its original method. */
+  refundPayment?(paymentId: string, amountCents: number, opts: { receipt: string; notes?: Record<string, string> }): Promise<GatewayRefund>;
+  /** Live only: the current state of a refund. */
+  fetchRefund?(paymentId: string, refundId: string): Promise<GatewayRefund>;
 }

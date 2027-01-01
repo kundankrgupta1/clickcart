@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, In, LessThan } from 'typeorm';
-import { Order, OrderStatus, OrderStatusHistory, PaymentStatus } from '../../database/entities';
+import { Order, OrderStatus, OrderStatusHistory, PaymentProvider, PaymentStatus } from '../../database/entities';
 import { ShipmentLifecycleService } from '../fulfillment/shipment-lifecycle.service';
 import { OrderNotificationService } from './order-notification.service';
 
@@ -60,6 +60,8 @@ export class UnpaidOrderExpiryService implements OnApplicationBootstrap, OnModul
           // ORDER_PLACED: orders created before PAYMENT_PENDING existed (Phase 6).
           status: In([OrderStatus.PAYMENT_PENDING, OrderStatus.ORDER_PLACED]),
           paymentStatus: In([PaymentStatus.PENDING, PaymentStatus.FAILED]),
+          // Cash on Delivery is paid on delivery: never expired for being unpaid.
+          paymentProvider: PaymentProvider.RAZORPAY,
           createdAt: LessThan(cutoff),
         },
         order: { createdAt: 'ASC' },
@@ -93,6 +95,7 @@ export class UnpaidOrderExpiryService implements OnApplicationBootstrap, OnModul
         (order.status !== OrderStatus.PAYMENT_PENDING && order.status !== OrderStatus.ORDER_PLACED) ||
         order.paymentStatus === PaymentStatus.PAID ||
         order.paymentStatus === PaymentStatus.REFUNDED ||
+        order.paymentProvider === PaymentProvider.COD ||
         order.createdAt >= cutoff
       ) {
         return null;

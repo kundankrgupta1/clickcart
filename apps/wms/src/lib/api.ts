@@ -218,3 +218,29 @@ export const updateStaff = (
 
 export const resetStaffPassword = (token: string, id: string, password: string) =>
   call<{ reset: boolean }>(`/api/v1/wms/staff/${id}/reset-password`, token, post({ password }));
+
+// FR-RET-001: returns coming back to this warehouse.
+export interface WmsReturn {
+  id: string;
+  returnNumber: string;
+  orderNumber: string | null;
+  customerName: string | null;
+  shipmentNumber: string | null;
+  status: string;
+  resolution: 'REFUND' | 'REPLACE';
+  reasonLabel: string;
+  customerNote: string | null;
+  pickupCourierName: string | null;
+  pickupAwbNumber: string | null;
+  createdAt: string;
+  items: Array<{ id: string; quantity: number; productTitle: string; sku: string; variantAttributes: Record<string, string> }>;
+}
+
+export const fetchReturns = (token: string, q?: string) =>
+  call<{ items: WmsReturn[]; total: number; page: number; limit: number }>(`/api/v1/wms/returns${q ? `?q=${encodeURIComponent(q)}` : ''}`, token);
+
+export const inspectReturn = (
+  token: string,
+  id: string,
+  body: { items: Array<{ returnItemId: string; restocked: number; damaged: number; rejected: number }>; note?: string },
+) => call<WmsReturn>(`/api/v1/wms/returns/${id}/inspect`, token, { method: 'POST', body: JSON.stringify(body) });

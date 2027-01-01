@@ -8,7 +8,8 @@ export type OrderStatus =
   | 'OUT_FOR_DELIVERY'
   | 'DELIVERED'
   | 'CANCELLED';
-export type PaymentProvider = 'RAZORPAY';
+/** COD: Cash on Delivery (Phase 8), where every product and the courier zone allow it. */
+export type PaymentProvider = 'RAZORPAY' | 'COD';
 export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
 
 export interface CategoryAttributeField {
@@ -135,7 +136,11 @@ export interface Product {
   highlights: string[];
   whatsInTheBox: string[];
   aPlusContent: APlusBlock[];
+  /** Days after delivery to ask for a return or replacement (FR-RET-001). */
   returnPolicyDays: number;
+  /** Returnable for a refund / replaceable, set per product by the admin. */
+  returnable?: boolean;
+  replaceable?: boolean;
   warrantySummary: string | null;
   hsnCode?: string | null;
   /** GST slab in basis points (1800 = 18%); null = not chosen yet. */
@@ -197,6 +202,8 @@ export interface OrderItem {
   /** GST included in this line. */
   taxCents: number;
   taxRateBps: number | null;
+  /** Set on the free replacement line: the original line it replaces. */
+  replacementOfItemId?: string | null;
 }
 
 export interface OrderStatusStep {
@@ -243,7 +250,12 @@ export interface Order {
   /** Admin views only (Phase 6). */
   gatewayPaymentId?: string | null;
   paidAt?: string | null;
-  paymentConfirmedVia?: 'CLIENT_CALLBACK' | 'WEBHOOK' | null;
+  paymentConfirmedVia?: 'CLIENT_CALLBACK' | 'WEBHOOK' | 'COD_REMITTANCE' | null;
+  /** Refunds that reached the customer, in paise. */
+  refundedCents?: number;
+  /** COD: cash the courier collected and paid over, and its reference. */
+  codCollectedCents?: number | null;
+  codRemittanceRef?: string | null;
   paymentIssue?: 'PAID_AFTER_CANCELLATION' | 'AMOUNT_MISMATCH' | null;
   courierName: string | null;
   trackingNumber: string | null;
@@ -515,6 +527,10 @@ export interface OrderShipment {
   shippingCents: number;
   chargeableWeightKg: string;
   trackingEvents: ShipmentTrackingEvent[];
+  /** REPLACEMENT: a free parcel sent for an accepted return. */
+  kind?: 'ORDER' | 'REPLACEMENT';
+  returnRequestId?: string | null;
+  deliveredAt?: string | null;
 }
 
 /** FR-DEL-001: an estimate from the warehouse calendar and courier days, never a commitment. */

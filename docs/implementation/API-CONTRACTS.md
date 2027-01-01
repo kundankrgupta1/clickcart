@@ -247,3 +247,33 @@ All admin routes are central admin only and answer 401 without a token.
 - **Dispatch** (any path) returns 400 when the warehouse has no GST registration.
 - **`GET /admin/warehouses`** adds `canDispatch` and `dispatchBlockReason`.
 - **Storefront** product, cart, wishlist, collection and page responses report stock from dispatchable warehouses only.
+
+## Returns, refunds, credit notes and COD (Phase 8, 2027-01-01)
+
+### Customer, signed in (own orders only; 404 otherwise)
+
+- `GET /orders/my/:orderNumber/returns` → `{ reasons, parcels[{ shipmentId, kind, status, deliveredAt, items[{ orderItemId, refund, replace, maxQuantity, windowEndsAt, blocked }] }], returns, refunds, paymentProvider }`.
+- `POST /orders/my/:orderNumber/returns` `{ shipmentId, resolution: REFUND|REPLACE, reason, note?, items[{ orderItemId, quantity }] }`. 400 outside the window or policy, or over the quantity left.
+- `POST /orders/my/:orderNumber/returns/:id/cancel` (before pickup only; 409 after).
+- `GET /orders/my/:orderNumber/credit-notes/:id/pdf`.
+- `GET/PUT /customer/bank-account` `{ holderName, accountNumber, confirmAccountNumber, ifsc }` → masked view. 400 when the name does not match the account name; 503 when `CUSTOMER_DATA_KEY` is not set.
+
+### Admin (central admin; 401 without a token)
+
+- Returns: `GET /admin/returns?status(comma list)&q&page`, `GET /admin/returns/:id`, `GET|POST /admin/orders/:orderId/returns` (POST adds `overrideNote`), `POST /admin/returns/:id/approve|reject|pickup|inspect|retry-replacement|refund-instead`.
+- Refunds: `GET /admin/refunds?status&method&q&page`, `GET /admin/refunds/:id` (with bank details for an unpaid bank-transfer refund), `GET|POST /admin/orders/:orderId/refunds` (POST: refund a cancelled paid order; 409 if one exists), `POST /admin/refunds/:id/send|bank-transfer {reference}|confirm-razorpay {gatewayRefundId}|mark-failed {note}|cancel {note}`.
+- Credit notes: `GET /admin/credit-notes`, `GET /admin/credit-notes/:id`, `GET /admin/orders/:orderId/credit-notes`, `GET /admin/credit-notes/:id/pdf`, `GET /admin/credit-notes/:id/e-invoice` (document type CRN with the preceding invoice), `PUT /admin/credit-notes/:id/irn`.
+- COD: `POST /admin/orders/:id/cod-remittance` `{ amountCents, reference }` (delivered COD orders only, exact total, once).
+
+### WMS (Inventory, Manager; own warehouse only)
+
+- `GET /wms/returns?q` (approved or pickup booked), `GET /wms/returns/:id`, `POST /wms/returns/:id/inspect` (403 for another warehouse's return).
+
+### Changed endpoints
+
+- **Checkout** `paymentProvider: COD`: 400 listing the products that do not allow COD (or the PIN code); the order is placed at once and `paymentIntent` is null.
+- **`POST /orders/quote`**: `delivery.codAvailable`.
+- **Admin order status → CANCELLED** on a paid online order creates its refund.
+- **Payments reconciliation** adds `COD_NOT_REMITTED` and `REFUND_PENDING`; COD orders are no longer "fulfilled without payment".
+- **Razorpay webhooks** `refund.processed` and `refund.failed` update the matching refund.
+- **Products**: `returnable`, `replaceable`; defaults 7 days and COD off.

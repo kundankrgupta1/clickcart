@@ -13,6 +13,7 @@ import {
   ProductVariant,
 } from '../../database/entities';
 import { FulfillmentModule } from '../fulfillment/fulfillment.module';
+import { ReturnsModule } from '../returns/returns.module';
 import { LogisticsWebhookController } from './logistics-webhook.controller';
 import { PaymentsModule } from '../payments/payments.module';
 import { OrdersService } from './orders.service';
@@ -40,6 +41,7 @@ import { PaymentsAdminController } from './payments-admin.controller';
     ]),
     PaymentsModule,
     FulfillmentModule,
+    ReturnsModule,
   ],
   controllers: [OrdersController, LogisticsWebhookController, PaymentWebhookController, PaymentsAdminController],
   providers: [OrdersService, OrderNotificationService, UnpaidOrderExpiryService, PaymentConfirmationService, PaymentReconciliationService],
